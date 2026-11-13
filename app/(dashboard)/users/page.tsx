@@ -13,6 +13,11 @@ import UsersTable from '@/components/table/users-table'
 import UserDetailDialog from '@/components/dialogs/user-detail-dialog'
 import toast from 'react-hot-toast'
 import { useMenuPermissions } from '@/hooks/useMenuPermissions'
+import {
+  isImpersonationEnabled,
+  isRealSuperAdmin,
+  startImpersonation,
+} from '@/lib/impersonation'
 
 export default function UsersPage() {
   const router = useRouter()
@@ -176,6 +181,28 @@ export default function UsersPage() {
 
   const handleRefresh = () => {
     loadUsers()
+  }
+
+  // Tombol "login sebagai" hanya untuk super_admin & jika fitur diaktifkan
+  const [canImpersonate, setCanImpersonate] = useState(false)
+  useEffect(() => {
+    if (!isRealSuperAdmin()) return
+    let cancelled = false
+    isImpersonationEnabled().then((enabled) => {
+      if (!cancelled) setCanImpersonate(enabled)
+    })
+    return () => { cancelled = true }
+  }, [])
+
+  const handleImpersonate = async (user: User) => {
+    if (!window.confirm(`Login sebagai ${user.name || user.email}? Semua aksi akan tercatat atas nama user ini.`)) return
+    try {
+      const { error } = await startImpersonation(user.id)
+      if (error) toast.error(error)
+    } catch (e) {
+      console.error('Impersonate error:', e)
+      toast.error('Gagal login sebagai user')
+    }
   }
 
   const getStats = () => {
@@ -397,6 +424,7 @@ export default function UsersPage() {
               onPageChange={handlePageChange}
               can_edit={can_edit}
               can_delete={can_delete}
+              onImpersonate={canImpersonate ? handleImpersonate : undefined}
             />
           )}
         </CardContent>

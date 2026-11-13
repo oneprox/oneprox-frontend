@@ -79,7 +79,9 @@ export default function UserLogsTable({ userId, loading = false }: UserLogsTable
       'login': 'Login',
       'logout': 'Logout',
       'password_change': 'Ubah Password',
-      'status_change': 'Ubah Status'
+      'status_change': 'Ubah Status',
+      'impersonate_start': 'Login As (mulai)',
+      'impersonate_end': 'Login As (selesai)'
     }
     return actionLabels[action] || action
   }
@@ -96,6 +98,9 @@ export default function UserLogsTable({ userId, loading = false }: UserLogsTable
         return 'outline'
       case 'logout':
         return 'outline'
+      case 'impersonate_start':
+      case 'impersonate_end':
+        return 'destructive'
       default:
         return 'secondary'
     }

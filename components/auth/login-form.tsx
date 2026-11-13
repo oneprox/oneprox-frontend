@@ -24,6 +24,7 @@ import { loginSchema } from '@/lib/zod'
 import { useLoading } from '@/contexts/LoadingContext'
 import { handleLoginAction } from './actions/login'
 import { usersApi, apiClient } from '@/lib/api'
+import { clearImpersonationState } from '@/lib/impersonation'
 
 const LoginForm = () => {
   const [showPassword, setShowPassword] = useState(false)
@@ -58,6 +59,8 @@ const LoginForm = () => {
           // Store token in localStorage for future API calls
           localStorage.setItem('auth_token', res.token)
           localStorage.setItem('user_data', JSON.stringify(res.user))
+          // Login baru menghapus sisa sesi impersonate (jika ada)
+          clearImpersonationState()
           
           // Update apiClient token immediately so it can be used in the next request
           apiClient.setToken(res.token)

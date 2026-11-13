@@ -36,7 +36,7 @@ import { getJakartaCalendarMonthIsoRange } from './work/jakartaMonthRange'
 //   return url
 // }
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 
+export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ||
   (typeof window !== 'undefined' && window.location.protocol === 'https:' 
     ? 'https://localhost:3001' 
     : 'http://localhost:3001') 
@@ -76,6 +76,8 @@ export class ApiClient {
     if (typeof window !== 'undefined') {
       localStorage.removeItem('auth_token')
       localStorage.removeItem('user_data')
+      localStorage.removeItem('impersonator_token')
+      localStorage.removeItem('impersonator_user_data')
     }
   }
 

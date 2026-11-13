@@ -28,7 +28,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { MoreHorizontal, Edit, Trash2, Eye, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react'
+import { MoreHorizontal, Edit, Trash2, Eye, LogIn, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react'
 import toast from 'react-hot-toast'
 
 interface PaginationInfo {
@@ -47,12 +47,14 @@ interface UsersTableProps {
   onPageChange?: (offset: number) => void
   can_edit?: boolean
   can_delete?: boolean
+  onImpersonate?: (user: User) => void
 }
 
-export default function UsersTable({ 
-  users, 
-  onEdit, 
-  onView, 
+export default function UsersTable({
+  users,
+  onEdit,
+  onView,
+  onImpersonate,
   onRefresh, 
   loading = false,
   pagination,
@@ -263,6 +265,11 @@ export default function UsersTable({
                           {can_edit && (
                             <Button size="icon" variant="ghost" onClick={() => onEdit(user)} className="rounded-[50%] text-green-600 bg-green-600/10">
                                 <Edit className="w-5 h-5" />
+                            </Button>
+                          )}
+                          {onImpersonate && user.role?.name !== 'super_admin' && (
+                            <Button size="icon" variant="ghost" title="Login sebagai user ini" onClick={() => onImpersonate(user)} className="rounded-[50%] text-amber-600 bg-amber-500/10">
+                                <LogIn className="w-5 h-5" />
                             </Button>
                           )}
                           {can_delete && (
