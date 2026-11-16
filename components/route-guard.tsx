@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { usersApi } from '@/lib/api'
 import { showToast } from '@/lib/toast'
@@ -15,68 +15,79 @@ const EXCLUDED_ROUTES = [
   '/menus',
 ]
 
+// Jeda sebelum mencoba ulang saat server error/sibuk (ms)
+const RETRY_DELAYS = [1000, 2500]
+
+type AccessStatus = 'checking' | 'granted' | 'denied' | 'error'
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+function isExcludedRoute(pathname: string) {
+  return EXCLUDED_ROUTES.some(route => pathname === route || pathname.startsWith(route + '/'))
+}
+
 export function RouteGuard({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
-  const [isChecking, setIsChecking] = useState(true)
-  const [hasAccess, setHasAccess] = useState(false) // Start with false, will be set to true if access is granted or route is excluded
+  const [status, setStatus] = useState<AccessStatus>('checking')
+  const [attempt, setAttempt] = useState(0) // dinaikkan oleh tombol "Coba Lagi"
+
+  const retry = useCallback(() => setAttempt(a => a + 1), [])
 
   useEffect(() => {
+    let cancelled = false
+
     const checkAccess = async () => {
-      // Skip check untuk excluded routes (exact match atau starts with untuk nested routes)
-      // Pastikan route utama seperti /users tidak di-exclude
-      const isExcluded = EXCLUDED_ROUTES.some(route => {
-        // Exact match
-        if (pathname === route) return true
-        // Nested routes (misalnya /auth/login, /welcome/something)
-        if (pathname.startsWith(route + '/')) return true
-        return false
-      })
-      
-      if (isExcluded) {
-        console.log('[RouteGuard] Route excluded from check:', pathname)
-        setIsChecking(false)
-        setHasAccess(true)
+      if (isExcludedRoute(pathname)) {
+        setStatus('granted')
         return
       }
 
-      // Check semua route lainnya
-      try {
-        setIsChecking(true)
-        console.log('[RouteGuard] Checking access for:', pathname)
-        const response = await usersApi.checkMenuAccess(pathname)
-        console.log('[RouteGuard] Access check response:', response)
+      setStatus('checking')
 
-        if (response.success ) {
-          const responseData = response.data as any;
-          console.log('[RouteGuard] Response data:', responseData)
-          if (responseData?.data?.hasAccess) {
-            console.log('[RouteGuard] Access granted')
-            setHasAccess(true)
-          } else {
-            console.log('[RouteGuard] Access denied')
-            setHasAccess(false)
-            showToast.error('Anda tidak memiliki akses ke halaman ini')
+      // Backend selalu membalas 200 + { hasAccess } untuk hasil cek yang valid.
+      // Respons tidak sukses (500/502/504/timeout pool DB) berarti server sedang
+      // bermasalah/sibuk — BUKAN berarti user tidak punya akses. Coba ulang dulu.
+      for (let i = 0; i <= RETRY_DELAYS.length; i++) {
+        try {
+          const response = await usersApi.checkMenuAccess(pathname)
+          if (cancelled) return
+
+          if (response.success) {
+            const responseData = response.data as any
+            if (responseData?.data?.hasAccess) {
+              setStatus('granted')
+            } else {
+              setStatus('denied')
+              showToast.error('Anda tidak memiliki akses ke halaman ini')
+            }
+            return
           }
-        } else {
-          console.log('[RouteGuard] Access denied')
-          setHasAccess(false)
-          showToast.error('Anda tidak memiliki akses ke halaman ini')
+
+          // 401 sudah ditangani apiClient (redirect ke login) — jangan tampilkan error
+          if (response.error?.startsWith('Unauthorized')) return
+
+          console.warn('[RouteGuard] Access check failed, attempt', i + 1, response.error)
+        } catch (error) {
+          if (cancelled) return
+          console.warn('[RouteGuard] Access check error, attempt', i + 1, error)
         }
-      } catch (error) {
-        console.error('[RouteGuard] Error checking menu access:', error)
-        // Jika error, tetap izinkan akses (fail open untuk UX)
-        // Tapi log error untuk debugging
-        setHasAccess(true)
-      } finally {
-        setIsChecking(false)
+
+        if (i < RETRY_DELAYS.length) {
+          await sleep(RETRY_DELAYS[i])
+          if (cancelled) return
+        }
       }
+
+      setStatus('error')
     }
 
     checkAccess()
-  }, [pathname])
+    return () => {
+      cancelled = true
+    }
+  }, [pathname, attempt])
 
-  // Tampilkan loading jika sedang check
-  if (isChecking) {
+  if (status === 'checking') {
     return (
       <div className="flex items-center justify-center min-h-screen">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
@@ -84,8 +95,44 @@ export function RouteGuard({ children }: { children: React.ReactNode }) {
     )
   }
 
-  // Jika tidak ada akses, tampilkan pesan error dan jangan tampilkan konten
-  if (!hasAccess) {
+  if (status === 'error') {
+    return (
+      <div className="flex items-center justify-center min-h-screen bg-neutral-100 dark:bg-[#1e2734]">
+        <div className="text-center p-8">
+          <div className="mb-4">
+            <svg
+              className="mx-auto h-16 w-16 text-amber-500"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+              />
+            </svg>
+          </div>
+          <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">
+            Server Sedang Sibuk
+          </h2>
+          <p className="text-gray-600 dark:text-gray-400 mb-6">
+            Halaman belum bisa dimuat. Silakan coba lagi beberapa saat.
+          </p>
+          <button
+            type="button"
+            onClick={retry}
+            className="inline-flex items-center justify-center rounded-md bg-primary px-5 py-2 text-sm font-medium text-white hover:opacity-90"
+          >
+            Coba Lagi
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  if (status === 'denied') {
     return (
       <div className="flex items-center justify-center min-h-screen bg-neutral-100 dark:bg-[#1e2734]">
         <div className="text-center p-8">
@@ -118,7 +165,5 @@ export function RouteGuard({ children }: { children: React.ReactNode }) {
     )
   }
 
-  // Jika ada akses, tampilkan konten
   return <>{children}</>
 }
-
