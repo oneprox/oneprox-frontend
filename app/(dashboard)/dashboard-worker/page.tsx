@@ -313,6 +313,9 @@ function DashboardWorkerContent() {
                 <>
                   <div className="space-y-2">
                     <h3 className="text-sm font-semibold text-foreground">Task non-rutin</h3>
+                    <p className="text-xs text-muted-foreground">
+                      Pekerjaan non-rutin minggu ini. Pekerjaan minggu sebelumnya yang belum selesai tetap tampil.
+                    </p>
                     <TaskList
                       userTasks={nonRoutineUserTasks}
                       isLoading={false}
@@ -320,7 +323,7 @@ function DashboardWorkerContent() {
                       onCompleteTask={handleCompleteTask}
                       onTaskClick={handleTaskClick}
                       variant="non-routine"
-                      emptyListMessage="Belum ada task non-rutin"
+                      emptyListMessage="Belum ada task non-rutin untuk minggu ini"
                     />
                   </div>
                   <div className="space-y-2">

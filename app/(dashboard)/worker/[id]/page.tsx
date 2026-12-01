@@ -25,6 +25,7 @@ import TaskEvidenceBeforeAfterDialog, {
   hasImageEvidence,
 } from '@/components/dialogs/task-evidence-before-after-dialog'
 import { buildPatrolScheduleTables, type CellStatus } from '@/lib/patrol-schedule'
+import { isWorkerNonRoutineTaskVisible } from '@/lib/work/nonRoutineDue'
 import { useReturnTo } from '@/lib/return-to'
 
 function isCleaningRole(roleName?: string | null): boolean {
@@ -146,13 +147,6 @@ function WorkerDetailContent() {
     if (!year || !month || !day) return null
 
     return `${year}-${month}-${day}`
-  }
-
-  const parseYmdToUtcDate = (ymd?: string): Date | null => {
-    if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return null
-    const [year, month, day] = ymd.split('-').map(Number)
-    if (!year || !month || !day) return null
-    return new Date(Date.UTC(year, month - 1, day))
   }
 
   useEffect(() => {
@@ -492,6 +486,7 @@ function WorkerDetailContent() {
     const tasksByDate: Record<string, UserTask[]> = {}
     
     allUserTasks.forEach(task => {
+      if (!isWorkerNonRoutineTaskVisible(task)) return
       if (!task.created_at) {
         console.log('Task without created_at:', task)
         return
@@ -539,26 +534,6 @@ function WorkerDetailContent() {
       })
     })
     
-    // Ensure all dates in selected filter range are represented, even if no task exists.
-    const fromUtc = parseYmdToUtcDate(taskDateFrom)
-    const toUtc = parseYmdToUtcDate(taskDateTo)
-    if (fromUtc && toUtc && fromUtc.getTime() <= toUtc.getTime()) {
-      const cursor = new Date(fromUtc)
-      while (cursor.getTime() <= toUtc.getTime()) {
-        const key = cursor.toISOString().slice(0, 10)
-        if (!dailyStats[key]) {
-          dailyStats[key] = {
-            date: key,
-            completed: 0,
-            pending: 0,
-            total: 0,
-            percentage: 0
-          }
-        }
-        cursor.setUTCDate(cursor.getUTCDate() + 1)
-      }
-    }
-
     console.log('Daily stats before percentage calculation:', dailyStats)
     
     // Calculate percentage for each day
@@ -755,6 +730,7 @@ function WorkerDetailContent() {
   // Get non-flattened tasks for a specific date (use userTasks which retains sub_user_task)
   const getNestedTasksForDate = (date: string): UserTask[] =>
     userTasks.filter(task => {
+      if (!isWorkerNonRoutineTaskVisible(task)) return false
       if (!task.created_at) return false
       try { return getJakartaDateKey(task.created_at) === date }
       catch { return false }
@@ -857,6 +833,7 @@ function WorkerDetailContent() {
 
   const getTasksForDateOnDay = (date: string): UserTask[] =>
     allUserTasks.filter((task) => {
+      if (!isWorkerNonRoutineTaskVisible(task)) return false
       if (!task.created_at) return false
       try {
         return getJakartaDateKey(task.created_at) === date

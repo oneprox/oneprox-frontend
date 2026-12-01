@@ -145,10 +145,6 @@ export default function NonRoutineWork({ selectedAssetId = 'all' }: NonRoutineWo
     })
   }
 
-  if (loading) {
-    return <LoadingSkeleton height="h-96" text="Memuat data pekerjaan non rutin..." />
-  }
-
   return (
     <Card>
       <CardHeader>
@@ -171,7 +167,13 @@ export default function NonRoutineWork({ selectedAssetId = 'all' }: NonRoutineWo
               </TableRow>
             </TableHeader>
             <TableBody>
-              {workData.length === 0 ? (
+              {loading ? (
+                <TableRow>
+                  <TableCell colSpan={9} className="py-6">
+                    <LoadingSkeleton height="h-24" text="Memuat data pekerjaan non rutin..." />
+                  </TableCell>
+                </TableRow>
+              ) : workData.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={9} className="text-center py-8 text-muted-foreground">
                     Tidak ada data pekerjaan non rutin
@@ -204,7 +206,7 @@ export default function NonRoutineWork({ selectedAssetId = 'all' }: NonRoutineWo
           </Table>
         </div>
 
-        {workData.length > 0 && (
+        {!loading && workData.length > 0 && (
           <div className="flex items-center justify-between mt-4 px-2">
             <div className="text-sm text-muted-foreground">
               Menampilkan {(currentPage - 1) * PAGE_SIZE + 1} - {Math.min(currentPage * PAGE_SIZE, workData.length)} dari {workData.length} data

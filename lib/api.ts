@@ -2301,6 +2301,11 @@ export const userTasksApi = {
     return apiClient.put<UserTask>(`/api/user-tasks/${id}/complete`, data)
   },
 
+  /** Simpan foto before tanpa menyelesaikan task. */
+  async saveUserTaskBeforeEvidence(id: number, url: string): Promise<ApiResponse<UserTask>> {
+    return apiClient.put<UserTask>(`/api/user-tasks/${id}/evidences`, { url, type: 'before' })
+  },
+
   /** @deprecated Prefer upload per file + completeUserTask dengan evidences (hindari 413) */
   async completeUserTaskWithFiles(id: number, formData: FormData): Promise<ApiResponse<UserTask>> {
     return apiClient.putFormData<UserTask>(`/api/user-tasks/${id}/complete`, formData)
