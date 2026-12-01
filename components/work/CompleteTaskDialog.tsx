@@ -25,6 +25,26 @@ import {
 } from '@/lib/overlayAboveDialog'
 import toast from 'react-hot-toast'
 
+function existingBeforeUrl(userTask: UserTask | null): string | null {
+  const list = userTask?.evidences
+  if (!Array.isArray(list)) return null
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue
+    const type = String((item as { type?: string }).type || '').toLowerCase()
+    const url = (item as { url?: unknown }).url
+    if (type === 'before' && typeof url === 'string' && url.trim() && !url.startsWith('text:')) {
+      return url.trim()
+    }
+  }
+  return null
+}
+
+function uploadedEvidenceUrl(payload: { url?: string | string[] } | undefined): string | null {
+  if (!payload) return null
+  if (Array.isArray(payload.url)) return payload.url[0] || null
+  return typeof payload.url === 'string' && payload.url.trim() ? payload.url.trim() : null
+}
+
 interface CompleteTaskDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -52,6 +72,8 @@ export function CompleteTaskDialog({
     scan?: string
   }>({})
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [isSavingBefore, setIsSavingBefore] = useState(false)
+  const [savedBeforeUrl, setSavedBeforeUrl] = useState<string | null>(null)
   const [qrLocation, setQrLocation] = useState<{ latitude: number; longitude: number } | null>(null)
   const [isLocationValid, setIsLocationValid] = useState<boolean | null>(null)
   const [isCheckingLocation, setIsCheckingLocation] = useState(false)
@@ -61,6 +83,20 @@ export function CompleteTaskDialog({
 
   const task = userTask?.task
   const userRoleName = userTask?.user?.role?.name?.toLowerCase()
+  const beforeIsSaved = Boolean(savedBeforeUrl) && !formData.fileBefore
+
+  useEffect(() => {
+    if (!open) return
+    const url = existingBeforeUrl(userTask)
+    setSavedBeforeUrl(url)
+    setFormData((prev) => ({ ...prev, fileBefore: null }))
+    setFilePreview((prev) => {
+      const next = { ...prev }
+      if (url) next.before = url
+      else delete next.before
+      return next
+    })
+  }, [open, userTask?.id, userTask?.user_task_id])
 
   // Load radius distance setting on mount
   useEffect(() => {
@@ -802,10 +838,8 @@ export function CompleteTaskDialog({
 
     // Validation attachment for task that needs validation
     if (task.is_need_validation) {
-      const hasBefore = formData.fileBefore !== null
-      const hasAfter = formData.fileAfter !== null
-
-      if (!hasBefore || !hasAfter) {
+      // Foto before yang sudah disimpan di server tidak diunggah ulang.
+      if (!beforeIsSaved || !formData.fileAfter) {
         toast.error('Task validasi wajib upload foto Before dan After')
         return
       }
@@ -969,11 +1003,53 @@ export function CompleteTaskDialog({
       scanCode: ''
     })
     setFilePreview({})
+    setSavedBeforeUrl(null)
     setQrLocation(null)
     setIsLocationValid(null)
     setIsCheckingLocation(false)
     setIsScanCodeValid(null)
     setScannedCode(null)
+  }
+
+  const handleSaveBefore = async () => {
+    if (!formData.fileBefore) {
+      if (savedBeforeUrl) {
+        toast.success('Foto before sudah tersimpan')
+        return
+      }
+      toast.error('Ambil foto before terlebih dahulu')
+      return
+    }
+
+    const userTaskId = userTask?.user_task_id || userTask?.id
+    if (!userTaskId) {
+      toast.error('User task ID tidak ditemukan')
+      return
+    }
+
+    try {
+      setIsSavingBefore(true)
+      const uploadRes = await userTasksApi.uploadUserTaskEvidenceFile(formData.fileBefore)
+      if (!uploadRes.success) {
+        throw new Error(uploadRes.error || 'Gagal mengunggah foto before')
+      }
+      const url = uploadedEvidenceUrl(uploadRes.data as { url?: string | string[] } | undefined)
+      if (!url) {
+        throw new Error('Upload foto before tidak mengembalikan URL file')
+      }
+      const saveRes = await userTasksApi.saveUserTaskBeforeEvidence(Number(userTaskId), url)
+      if (!saveRes.success) {
+        throw new Error(saveRes.error || 'Gagal menyimpan foto before')
+      }
+      setSavedBeforeUrl(url)
+      setFilePreview((prev) => ({ ...prev, before: url }))
+      setFormData((prev) => ({ ...prev, fileBefore: null }))
+      toast.success('Foto before tersimpan')
+    } catch (error: any) {
+      toast.error(error?.message || 'Gagal menyimpan foto before')
+    } finally {
+      setIsSavingBefore(false)
+    }
   }
 
   // Check if all child tasks are completed and auto-complete parent if needed
@@ -1135,6 +1211,31 @@ export function CompleteTaskDialog({
                     className="mt-2 w-full max-w-xs h-32 object-cover rounded"
                   />
                 )}
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    onClick={handleSaveBefore}
+                    disabled={isSavingBefore || isSubmitting || !formData.fileBefore}
+                  >
+                    {isSavingBefore ? (
+                      <>
+                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        Menyimpan...
+                      </>
+                    ) : beforeIsSaved ? (
+                      'Foto before tersimpan'
+                    ) : (
+                      'Simpan foto before'
+                    )}
+                  </Button>
+                  {beforeIsSaved ? (
+                    <span className="text-xs text-emerald-700">Foto before sudah tersimpan di server.</span>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">
+                      Simpan foto before dulu agar tidak hilang sebelum foto after diambil.
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div>
@@ -1354,8 +1455,7 @@ export function CompleteTaskDialog({
 
                 // Validation for photo attachments (is_need_validation)
                 if (task.is_need_validation) {
-                  // For validation task: always need both before and after
-                  if (!formData.fileBefore || !formData.fileAfter) {
+                  if (!beforeIsSaved || !formData.fileAfter) {
                     return true
                   }
                 }

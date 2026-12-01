@@ -158,7 +158,7 @@ function WorkContent() {
               <p className="text-sm md:text-base text-muted-foreground">
                 {!hasActiveRoutineTasks
                   ? hasNonRoutineThisMonth
-                    ? 'Belum ada task rutin yang aktif — generate shift baru. Task non-rutin bulan ini ada di bawah.'
+                    ? 'Belum ada task rutin yang aktif — generate shift baru. Task non-rutin minggu ini ada di bawah.'
                     : 'Belum ada task rutin yang aktif — generate shift baru'
                   : 'Shift saat ini hampir berakhir — generate task untuk shift berikutnya (pergantian shift)'}
               </p>
@@ -190,7 +190,7 @@ function WorkContent() {
         <section className="space-y-3">
           <h2 className="text-lg font-semibold tracking-tight">Task non-rutin</h2>
           <p className="text-sm text-muted-foreground">
-            Dari API non-rutin: filter bulan berjalan (created_at), jatuh tempo di kolom tanggal
+            Pekerjaan non-rutin minggu ini. Pekerjaan minggu sebelumnya yang belum selesai tetap tampil.
           </p>
           <TaskList
             userTasks={nonRoutineUserTasks}
@@ -198,7 +198,7 @@ function WorkContent() {
             onStartTask={handleStartTask}
             onCompleteTask={handleCompleteTask}
             variant="non-routine"
-            emptyListMessage="Tidak ada task non-rutin untuk hari ini"
+            emptyListMessage="Tidak ada task non-rutin untuk minggu ini"
           />
         </section>
       </div>

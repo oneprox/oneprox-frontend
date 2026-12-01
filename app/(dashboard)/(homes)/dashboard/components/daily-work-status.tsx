@@ -401,7 +401,7 @@ export default function DailyWorkStatus({
           month_from: monthFromStr,
           month_to: monthToStr,
           scope: 'month',
-          limit: 10000,
+          limit: 50000,
         })
 
         if (!monthRes.success) {

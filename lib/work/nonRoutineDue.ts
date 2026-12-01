@@ -90,6 +90,73 @@ export function getNonRoutineUrgency(notes: string | null | undefined, ref = new
   return 'none'
 }
 
+function jakartaIsoWeekBounds(ref: Date): { start: number; end: number } {
+  const startOfToday = jakartaDayStartMs(ref)
+  const weekday = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Jakarta',
+    weekday: 'short',
+  }).format(ref)
+  const offsetByWeekday: Record<string, number> = {
+    Mon: 0,
+    Tue: 1,
+    Wed: 2,
+    Thu: 3,
+    Fri: 4,
+    Sat: 5,
+    Sun: 6,
+  }
+  const offset = offsetByWeekday[weekday] ?? 0
+  const start = startOfToday - offset * 86400000
+  return { start, end: start + 7 * 86400000 - 1 }
+}
+
+/**
+ * Halaman petugas: hanya slot yang jatuh temponya ada di minggu aktif (Senin–Minggu, WIB).
+ * Minggu berikutnya disembunyikan. Minggu sebelumnya yang belum selesai tetap tampil.
+ * Tanpa tanggal jatuh tempo tetap tampil.
+ */
+export function isNonRoutineVisibleForActiveWeek(
+  notes: string | null | undefined,
+  opts: { status?: string | null; completedAt?: string | null },
+  ref = new Date()
+): boolean {
+  const dueStart = nonRoutineDueStartMs(notes)
+  if (dueStart == null) return true
+  const week = jakartaIsoWeekBounds(ref)
+  if (dueStart >= week.start && dueStart <= week.end) return true
+  if (dueStart > week.end) return false
+  const status = (opts.status || '').toLowerCase()
+  const completed =
+    status === 'completed' ||
+    status === 'done' ||
+    status === 'selesai' ||
+    (opts.completedAt != null && opts.completedAt !== '')
+  return !completed
+}
+
+export function isWorkerNonRoutineTaskVisible(
+  task: {
+    is_routine?: boolean
+    code?: string | null
+    notes?: string | null
+    status?: string | null
+    completed_at?: string | null
+    task?: { is_routine?: boolean } | null
+  },
+  ref = new Date()
+): boolean {
+  const nonRoutine =
+    task.is_routine === false ||
+    task.task?.is_routine === false ||
+    (typeof task.code === 'string' && task.code.startsWith('NR:'))
+  if (!nonRoutine) return true
+  return isNonRoutineVisibleForActiveWeek(
+    task.notes,
+    { status: task.status, completedAt: task.completed_at },
+    ref
+  )
+}
+
 /** Urut non-rutin: jatuh tempo dari notes; tanpa notes di akhir. */
 export function compareNonRoutineByDue(a: UserTask, b: UserTask): number {
   const ta = nonRoutineDueStartMs(a.notes ?? null)
