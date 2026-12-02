@@ -31,6 +31,8 @@ import {
 } from '@/components/ui/select'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { ColumnToggleBar, columnToggleWrapperClass } from '@/components/table/column-toggle-bar'
+import { PaymentLogStatusBadge } from '@/components/finance/payment-log-status-badge'
 import { History, Building2, X, Edit, CreditCard, DollarSign, ChevronLeft, ChevronRight, Loader2, Plus, Image as ImageIcon, FileText } from 'lucide-react'
 import Link from 'next/link'
 import TenantLogsTable from '@/components/table/tenant-logs-table'
@@ -156,6 +158,8 @@ export default function TenantDetailDialog({
   const [paymentLogs, setPaymentLogs] = useState<TenantPaymentLog[]>([])
   const [paymentLoading, setPaymentLoading] = useState(false)
   const [paymentPage, setPaymentPage] = useState(1)
+  // BUG-113: default tampilan ringkas supaya tabel penagihan muat di layar
+  const [showAllPaymentColumns, setShowAllPaymentColumns] = useState(false)
   const [paymentTotal, setPaymentTotal] = useState(0)
   const [paymentLimit] = useState(10)
   const [paymentStatusFilter, setPaymentStatusFilter] = useState<number | undefined>(undefined)
@@ -1283,11 +1287,13 @@ export default function TenantDetailDialog({
                           </div>
                         ) : paymentLogs.length > 0 ? (
                           <>
-                            <div className="max-w-full min-w-0 rounded-md border bg-card shadow-sm">
-                              <p className="border-b bg-muted/40 px-3 py-2 text-xs text-muted-foreground md:hidden">
-                                Geser ke samping untuk melihat semua kolom.
-                              </p>
-                              <Table className="min-w-[1200px] w-max">
+                            <div className={`max-w-full min-w-0 rounded-md border bg-card shadow-sm ${columnToggleWrapperClass(showAllPaymentColumns)}`}>
+                              <ColumnToggleBar
+                                showAll={showAllPaymentColumns}
+                                onToggle={() => setShowAllPaymentColumns((v) => !v)}
+                                hiddenCount={11}
+                              />
+                              <Table className={showAllPaymentColumns ? 'min-w-[1200px] w-max' : 'w-full min-w-[720px]'}>
                                 <TableHeader>
                                   <TableRow>
                                     <TableHead className="z-30 w-12 min-w-12 max-w-12 shrink-0 bg-muted text-center md:sticky md:left-0 md:border-r">
@@ -1302,20 +1308,20 @@ export default function TenantDetailDialog({
                                     <TableHead className="whitespace-nowrap">Status</TableHead>
                                     <TableHead className="whitespace-nowrap">Periode Tagihan</TableHead>
                                     <TableHead className="whitespace-nowrap">Jatuh Tempo</TableHead>
-                                    <TableHead>Jenis Tagihan</TableHead>
-                                    <TableHead>SPK</TableHead>
-                                    <TableHead>Tgl. Invoice</TableHead>
-                                    <TableHead>PPh</TableHead>
+                                    <TableHead className="col-extra">Jenis Tagihan</TableHead>
+                                    <TableHead className="col-extra">SPK</TableHead>
+                                    <TableHead className="col-extra">Tgl. Invoice</TableHead>
+                                    <TableHead className="col-extra">PPh</TableHead>
                                     <TableHead>Jumlah Tagihan</TableHead>
                                     <TableHead>Tanggal Bayar</TableHead>
                                     <TableHead>Jumlah Bayar</TableHead>
-                                    <TableHead>Metode</TableHead>
-                                    <TableHead className="min-w-[140px]">Catatan</TableHead>
-                                    <TableHead>Outstanding</TableHead>
-                                    <TableHead className="whitespace-nowrap">Overdue (hari)</TableHead>
-                                    <TableHead>Rate</TableHead>
-                                    <TableHead className="whitespace-nowrap">Last Charge</TableHead>
-                                    <TableHead>Diubah Oleh</TableHead>
+                                    <TableHead className="col-extra">Metode</TableHead>
+                                    <TableHead className="min-w-[140px] col-extra">Catatan</TableHead>
+                                    <TableHead className="col-extra">Outstanding</TableHead>
+                                    <TableHead className="whitespace-nowrap col-extra">Overdue (hari)</TableHead>
+                                    <TableHead className="col-extra">Rate</TableHead>
+                                    <TableHead className="whitespace-nowrap col-extra">Last Charge</TableHead>
+                                    <TableHead className="col-extra">Diubah Oleh</TableHead>
                                   </TableRow>
                                 </TableHeader>
                                 <TableBody>
@@ -1352,20 +1358,20 @@ export default function TenantDetailDialog({
                                           {log.invoice_number || '-'}
                                         </TableCell>
                                         <TableCell>
-                                          {getPaymentStatusBadge(log.status)}
+                                          <PaymentLogStatusBadge payment={log} />
                                         </TableCell>
                                         <TableCell>{log.billing_period || '-'}</TableCell>
                                         <TableCell>
                                           {log.payment_deadline ? formatDate(log.payment_deadline) : '-'}
                                         </TableCell>
-                                        <TableCell>{log.billing_type || '-'}</TableCell>
-                                        <TableCell className="whitespace-nowrap">{log.spk || '-'}</TableCell>
-                                        <TableCell>
+                                        <TableCell className="col-extra">{log.billing_type || '-'}</TableCell>
+                                        <TableCell className="whitespace-nowrap col-extra">{log.spk || '-'}</TableCell>
+                                        <TableCell className="col-extra">
                                           {log.invoice_date
                                             ? formatDate(String(log.invoice_date).slice(0, 10))
                                             : '-'}
                                         </TableCell>
-                                        <TableCell>
+                                        <TableCell className="col-extra">
                                           {formatCurrencyIdr(log.pph)}
                                         </TableCell>
                                         <TableCell>
@@ -1375,25 +1381,25 @@ export default function TenantDetailDialog({
                                           {log.payment_date ? formatDate(log.payment_date) : '-'}
                                         </TableCell>
                                         <TableCell>{formattedPaidAmount}</TableCell>
-                                        <TableCell>{paymentMethodLabel(log.payment_method)}</TableCell>
-                                        <TableCell className="max-w-[220px] align-top">
+                                        <TableCell className="col-extra">{paymentMethodLabel(log.payment_method)}</TableCell>
+                                        <TableCell className="max-w-[220px] align-top col-extra">
                                           <span className="line-clamp-3 whitespace-pre-wrap break-words text-sm">
                                             {log.notes?.trim() ? log.notes : '-'}
                                           </span>
                                         </TableCell>
-                                        <TableCell>{formatCurrencyIdr(log.outstanding)}</TableCell>
-                                        <TableCell>
+                                        <TableCell className="col-extra">{formatCurrencyIdr(log.outstanding)}</TableCell>
+                                        <TableCell className="col-extra">
                                           {log.overdue != null
                                             ? `${Math.round(Number(log.overdue))} hari`
                                             : '-'}
                                         </TableCell>
-                                        <TableCell>
+                                        <TableCell className="col-extra">
                                           {formatBillingRatePercent(log.rate)}
                                         </TableCell>
-                                        <TableCell>
+                                        <TableCell className="col-extra">
                                           {log.last_charge_date ? formatDate(log.last_charge_date) : '-'}
                                         </TableCell>
-                                        <TableCell>
+                                        <TableCell className="col-extra">
                                           {log.updatedBy ? (
                                             <div>
                                               <p className="font-medium text-sm">{log.updatedBy.name}</p>

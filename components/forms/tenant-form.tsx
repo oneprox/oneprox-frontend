@@ -57,6 +57,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { Loader2, Plus, X, File, Search, UserPlus, Users, Eye, EyeOff, Calendar, Edit, Trash2, DollarSign, ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react'
 import DepositForm from '@/components/forms/deposit-form'
 import toast from 'react-hot-toast'
+import { ColumnToggleBar, columnToggleWrapperClass } from '@/components/table/column-toggle-bar'
+import { PaymentLogStatusBadge, paymentAgingDays } from '@/components/finance/payment-log-status-badge'
 import { compressImageFile } from '@/lib/compressImage'
 import {
   isFileWithinUploadLimit,
@@ -428,6 +430,8 @@ export default function TenantForm({ tenant, onSubmit, loading = false, readOnly
   const [paymentToDelete, setPaymentToDelete] = useState<TenantPaymentLog | null>(null)
   const [deletingPayment, setDeletingPayment] = useState(false)
   const [paymentPage, setPaymentPage] = useState(1)
+  // BUG-113: default tampilan ringkas supaya tabel penagihan muat di layar
+  const [showAllPaymentColumns, setShowAllPaymentColumns] = useState(false)
   const [paymentTotal, setPaymentTotal] = useState(0)
   const [paymentOrderBy, setPaymentOrderBy] = useState<PaymentSortField>('payment_deadline')
   const [paymentOrder, setPaymentOrder] = useState<'ASC' | 'DESC'>('DESC')
@@ -1137,7 +1141,7 @@ export default function TenantForm({ tenant, onSubmit, loading = false, readOnly
     setPaymentDialogOpen(true)
   }
 
-  const handleEditPayment = (payment: TenantPaymentLog) => {
+  const handleEditPayment = (payment: TenantPaymentLog, options?: { requireFromBackend?: boolean }) => {
     ;(async () => {
       if (!tenant?.id) return
       setPaymentFormLoading(true)
@@ -1151,12 +1155,19 @@ export default function TenantForm({ tenant, onSubmit, loading = false, readOnly
           order: 'DESC',
         })
         const { logs } = parsePaymentLogsResponse(listRes as any)
-        const fromBackend = logs.find((p) => p.id === payment.id)
+        // id tagihan adalah BIGINT → bisa datang sebagai string dari backend,
+        // jadi bandingkan sebagai string (dulu `===` angka vs string tidak pernah cocok).
+        const fromBackend = logs.find((p) => String(p.id) === String(payment.id))
+        if (!fromBackend && options?.requireFromBackend) {
+          toast.error('Tagihan tidak ditemukan')
+          return
+        }
         setEditingPayment(fromBackend || payment)
         setPaymentDialogOpen(true)
       } catch (error) {
         console.error('Load payment detail error:', error)
         toast.error('Gagal memuat detail penagihan')
+        if (options?.requireFromBackend) return
         // Fallback: buka dialog pakai data yang ada
         setEditingPayment(payment)
         setPaymentDialogOpen(true)
@@ -1165,6 +1176,17 @@ export default function TenantForm({ tenant, onSubmit, loading = false, readOnly
       }
     })()
   }
+
+  // BUG-101: link "Isi No. Invoice" dari dashboard membawa ?paymentId=… → buka dialog edit tagihan itu sekali.
+  const paymentIdFromUrl = Number(searchParams.get('paymentId'))
+  const openedPaymentIdRef = useRef<number | null>(null)
+  useEffect(() => {
+    if (!tenant?.id || !Number.isInteger(paymentIdFromUrl) || paymentIdFromUrl <= 0) return
+    if (openedPaymentIdRef.current === paymentIdFromUrl) return
+    openedPaymentIdRef.current = paymentIdFromUrl
+    handleEditPayment({ id: paymentIdFromUrl } as TenantPaymentLog, { requireFromBackend: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tenant?.id, paymentIdFromUrl])
 
   const handleDeletePayment = (payment: TenantPaymentLog) => {
     setPaymentToDelete(payment)
@@ -2909,11 +2931,13 @@ export default function TenantForm({ tenant, onSubmit, loading = false, readOnly
               <Loader2 className="h-6 w-6 animate-spin" />
             </div>
           ) : (
-            <div className="max-w-full min-w-0 rounded-md border bg-card shadow-sm">
-              <p className="border-b bg-muted/40 px-3 py-2 text-xs text-muted-foreground md:hidden">
-                Geser ke samping untuk melihat semua kolom.
-              </p>
-              <Table className="min-w-[1180px] w-max">
+            <div className={`max-w-full min-w-0 rounded-md border bg-card shadow-sm ${columnToggleWrapperClass(showAllPaymentColumns)}`}>
+              <ColumnToggleBar
+                showAll={showAllPaymentColumns}
+                onToggle={() => setShowAllPaymentColumns((v) => !v)}
+                hiddenCount={12}
+              />
+              <Table className={showAllPaymentColumns ? 'min-w-[1180px] w-max' : 'w-full min-w-[760px]'}>
                 <TableHeader>
                   <TableRow>
                     <TableHead className="z-30 w-12 min-w-12 max-w-12 shrink-0 bg-muted text-center md:sticky md:left-0 md:border-r">
@@ -2933,27 +2957,30 @@ export default function TenantForm({ tenant, onSubmit, loading = false, readOnly
                     <SortablePaymentHead label="Status" field="status" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[7%] whitespace-nowrap" />
                     <SortablePaymentHead label="Periode Tagihan" field="billing_period" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[8%]" />
                     <SortablePaymentHead label="Jatuh Tempo" field="payment_deadline" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[8%]" />
-                    <SortablePaymentHead label="Jenis Tagihan" field="billing_type" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[7%]" />
-                    <SortablePaymentHead label="SPK" field="spk" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[7%]" />
-                    <SortablePaymentHead label="Tgl. Invoice" field="invoice_date" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[6%]" />
-                    <SortablePaymentHead label="PPh" field="pph" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[6%]" />
-                    <SortablePaymentHead label="Jumlah Tagihan" field="amount" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[8%]" />
-                    <SortablePaymentHead label="PPN" field="ppn" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[7%]" />
+                    <TableHead className="w-[6%] whitespace-nowrap" title="Hari lewat jatuh tempo untuk tagihan ber-nomor invoice yang belum lunas">
+                      Aging
+                    </TableHead>
+                    <SortablePaymentHead label="Jenis Tagihan" field="billing_type" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[7%] col-extra" />
+                    <SortablePaymentHead label="SPK" field="spk" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[7%] col-extra" />
+                    <SortablePaymentHead label="Tgl. Invoice" field="invoice_date" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[6%] col-extra" />
+                    <SortablePaymentHead label="PPh" field="pph" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[6%] col-extra" />
+                    <SortablePaymentHead label="Jumlah Tagihan" field="amount" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[8%] col-extra" />
+                    <SortablePaymentHead label="PPN" field="ppn" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[7%] col-extra" />
                     <SortablePaymentHead label="Total Tagihan" field="billing_amount" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[8%]" />
                     <SortablePaymentHead label="Tanggal Bayar" field="payment_date" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[8%]" />
                     <SortablePaymentHead label="Jumlah Bayar" field="paid_amount" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[8%]" />
-                    <TableHead className="w-[7%]">Metode</TableHead>
-                    <TableHead className="w-[14%] min-w-[120px]">Catatan</TableHead>
-                    <SortablePaymentHead label="Outstanding" field="outstanding" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[8%]" />
-                    <SortablePaymentHead label="Overdue (hari)" field="overdue" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[8%]" />
-                    <SortablePaymentHead label="Rate" field="rate" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[5%]" />
-                    <SortablePaymentHead label="Last Charge" field="last_charge_date" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[8%]" />
+                    <TableHead className="w-[7%] col-extra">Metode</TableHead>
+                    <TableHead className="w-[14%] min-w-[120px] col-extra">Catatan</TableHead>
+                    <SortablePaymentHead label="Outstanding" field="outstanding" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[8%] col-extra" />
+                    <SortablePaymentHead label="Overdue (hari)" field="overdue" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[8%] col-extra" />
+                    <SortablePaymentHead label="Rate" field="rate" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[5%] col-extra" />
+                    <SortablePaymentHead label="Last Charge" field="last_charge_date" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[8%] col-extra" />
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {paymentLogs.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={21} className="text-center py-8 text-muted-foreground">
+                      <TableCell colSpan={22} className="text-center py-8 text-muted-foreground">
                         Tidak ada data payment
                       </TableCell>
                     </TableRow>
@@ -2996,17 +3023,7 @@ export default function TenantForm({ tenant, onSubmit, loading = false, readOnly
                           {payment.invoice_number || '-'}
                         </TableCell>
                         <TableCell>
-                          <span
-                            className={`px-2 py-1 rounded text-xs font-medium border ${
-                              payment.status === 1
-                                ? 'bg-green-600/15 text-green-600 border-green-600'
-                                : payment.status === 2
-                                ? 'bg-red-600/15 text-red-600 border-red-600'
-                                : 'bg-yellow-600/15 text-yellow-600 border-yellow-600'
-                            }`}
-                          >
-                            {payment.status === 1 ? 'Paid' : payment.status === 2 ? 'Expired' : 'Unpaid'}
-                          </span>
+                          <PaymentLogStatusBadge payment={payment} />
                         </TableCell>
                         <TableCell>
                           {payment.billing_period || '-'}
@@ -3016,26 +3033,36 @@ export default function TenantForm({ tenant, onSubmit, loading = false, readOnly
                             ? new Date(payment.payment_deadline).toLocaleDateString('id-ID')
                             : '-'}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          {(() => {
+                            const aging = paymentAgingDays(payment)
+                            return aging > 0 ? (
+                              <span className="font-semibold text-red-600">{aging} hari</span>
+                            ) : (
+                              '-'
+                            )
+                          })()}
+                        </TableCell>
+                        <TableCell className="col-extra">
                           {payment.billing_type || '-'}
                         </TableCell>
-                        <TableCell className="whitespace-nowrap">{payment.spk || '-'}</TableCell>
-                        <TableCell>
+                        <TableCell className="whitespace-nowrap col-extra">{payment.spk || '-'}</TableCell>
+                        <TableCell className="col-extra">
                           {payment.invoice_date
                             ? new Date(String(payment.invoice_date).slice(0, 10)).toLocaleDateString('id-ID')
                             : '-'}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="col-extra">
                           {payment.pph != null && !Number.isNaN(Number(payment.pph))
                             ? `Rp ${Number(payment.pph).toLocaleString('id-ID')}`
                             : '-'}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="col-extra">
                           {(payment.amount ?? payment.billing_amount) != null
                             ? `Rp ${Number(payment.amount ?? payment.billing_amount).toLocaleString('id-ID')}`
                             : '-'}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="col-extra">
                           {payment.ppn != null && !Number.isNaN(Number(payment.ppn))
                             ? `Rp ${Number(payment.ppn).toLocaleString('id-ID')}`
                             : '-'}
@@ -3055,31 +3082,31 @@ export default function TenantForm({ tenant, onSubmit, loading = false, readOnly
                             ? `Rp ${payment.paid_amount.toLocaleString('id-ID')}`
                             : '-'}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="col-extra">
                           {payment.payment_method === 'cash' ? 'Cash' :
                            payment.payment_method === 'bank_transfer' ? 'Bank Transfer' :
                            payment.payment_method === 'qris' ? 'QRIS' :
                            payment.payment_method === 'other' ? 'Other' : '-'}
                         </TableCell>
-                        <TableCell className="max-w-[200px] align-top">
+                        <TableCell className="max-w-[200px] align-top col-extra">
                           <span className="line-clamp-3 whitespace-pre-wrap break-words text-sm">
                             {payment.notes?.trim() ? payment.notes : '-'}
                           </span>
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="col-extra">
                           {payment.outstanding 
                             ? `Rp ${payment.outstanding.toLocaleString('id-ID')}`
                             : '-'}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="col-extra">
                           {payment.overdue != null
                             ? `${Math.round(Number(payment.overdue))} hari`
                             : '-'}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="col-extra">
                           {formatBillingRatePercent(payment.rate)}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="col-extra">
                           {payment.last_charge_date 
                             ? new Date(payment.last_charge_date).toLocaleDateString('id-ID')
                             : '-'}
@@ -3569,6 +3596,11 @@ interface PaymentFormProps {
   onCancel: () => void
 }
 
+/** Tanggal hari ini (WIB) dalam format `YYYY-MM-DD` untuk input type="date". */
+function todayDateInputValue(): string {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Jakarta' })
+}
+
 function PaymentForm({ payment, onSubmit, loading = false, onCancel }: PaymentFormProps) {
   const [formData, setFormData] = useState({
     payment_method: '',
@@ -3845,6 +3877,17 @@ function PaymentForm({ payment, onSubmit, loading = false, onCancel }: PaymentFo
     } else if (field === 'rate') {
       // Keep raw input (support koma/desimal panjang)
       setFormData(prev => ({ ...prev, rate: value }))
+    } else if (field === 'invoice_number') {
+      // BUG-101: tanggal invoice wajib bila nomor invoice diisi → default hari ini
+      setFormData(prev => ({
+        ...prev,
+        invoice_number: value,
+        invoice_date:
+          value.trim() !== '' && !prev.invoice_date ? todayDateInputValue() : prev.invoice_date,
+      }))
+      if (errors.invoice_date) {
+        setErrors(prev => ({ ...prev, invoice_date: '' }))
+      }
     } else {
       setFormData(prev => ({ ...prev, [field]: value }))
     }
@@ -3874,6 +3917,11 @@ function PaymentForm({ payment, onSubmit, loading = false, onCancel }: PaymentFo
 
     if (formData.payment_method && !['cash', 'bank_transfer', 'qris', 'other'].includes(formData.payment_method)) {
       newErrors.payment_method = 'Metode pembayaran tidak valid'
+    }
+
+    // BUG-101: nomor invoice boleh kosong, tetapi bila diisi tanggal invoice wajib ada
+    if (formData.invoice_number.trim() !== '' && !formData.invoice_date) {
+      newErrors.invoice_date = 'Tanggal invoice wajib diisi jika nomor invoice diisi'
     }
 
     setErrors(newErrors)
@@ -4157,13 +4205,17 @@ function PaymentForm({ payment, onSubmit, loading = false, onCancel }: PaymentFo
           </div>
 
           <div className={paymentFieldClass}>
-            <Label htmlFor="invoice_date" className="text-sm font-medium">Tanggal Invoice</Label>
+            <Label htmlFor="invoice_date" className="text-sm font-medium">
+              Tanggal Invoice {formData.invoice_number.trim() !== '' && <span className="text-red-500">*</span>}
+            </Label>
             <Input
               id="invoice_date"
               type="date"
               value={formData.invoice_date}
               onChange={(e) => handleInputChange('invoice_date', e.target.value)}
+              className={errors.invoice_date ? 'border-red-500' : ''}
             />
+            {errors.invoice_date && <p className="text-sm text-red-500">{errors.invoice_date}</p>}
           </div>
 
           <div className={paymentFieldClass}>
@@ -4247,6 +4299,9 @@ function PaymentForm({ payment, onSubmit, loading = false, onCancel }: PaymentFo
                 className="pl-10"
               />
             </div>
+            <p className="text-xs text-muted-foreground">
+              Lunas bila sebesar Total Tagihan dikurangi PPh; kurang dari itu tercatat Paid Partial.
+            </p>
           </div>
 
           <div className={paymentFieldClass}>
