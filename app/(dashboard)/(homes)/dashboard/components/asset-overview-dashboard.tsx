@@ -3,6 +3,7 @@
 import { Fragment, type RefObject, type WheelEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import FinancialTable from './financial-table'
+import InvoiceNumberReminder from './invoice-number-reminder'
 import DashboardSectionNav, { type DashboardSection } from './dashboard-section-nav'
 import dynamic from 'next/dynamic'
 import { ApexOptions } from 'apexcharts'
@@ -994,7 +995,10 @@ export default function AssetOverviewDashboard({
 
       {/* Financial Table */}
       {section === 'finance' || section === 'finance-legal' ? (
-        <FinancialTable selectedAssetId={selectedAssetId} />
+        <>
+          <InvoiceNumberReminder selectedAssetId={selectedAssetId} />
+          <FinancialTable selectedAssetId={selectedAssetId} />
+        </>
       ) : null}
 
       {/* Status Legalitas Aset */}

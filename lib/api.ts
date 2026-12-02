@@ -527,7 +527,7 @@ export interface CreateTenantPaymentData {
   ppn?: number
   ppn_percent?: number // fraksi desimal
   payment_deadline: string // mandatory
-  /** Nilai yang dibayar; jika lebih dari 0 penagihan tercatat sebagai dibayar */
+  /** Nilai yang dibayar; lunas bila >= Total Tagihan - PPh, kurang dari itu tercatat Paid Partial */
   paid_amount?: number
   /** ISO date string; jika diisi saat create maka status otomatis paid */
   payment_date?: string
@@ -2488,12 +2488,37 @@ export interface FinancialTableData {
   deskripsi: string
   nomorInvoice: string
   nilaiInvoice: number
-  /** Sisa tagihan invoice ini (nilai invoice - yang sudah dibayar) */
+  /** Tunggakan: sisa tagihan invoice yang sudah lewat jatuh tempo */
   outstandingAmount?: number
+  /** Nilai yang sudah dibayar (BUG-102) */
+  paidAmount?: number
+  /** Outstanding piutang: sisa tagihan ber-nomor invoice, sudah/belum jatuh tempo (BUG-102) */
+  receivableAmount?: number
+  /** Sudah dibayar sebagian (BUG-105) */
+  partiallyPaid?: boolean
   tanggalInvoice: string
-  /** overdue | reminder_needed | scheduled | paid */
+  /** overdue | reminder_needed | paid_partial | scheduled | paid */
   status: string
   aging: number
+}
+
+/** BUG-101: tagihan yang belum punya nomor invoice, mulai 1 bulan sebelum jatuh tempo. */
+export interface InvoiceNumberReminder {
+  id: number
+  tenantId: string
+  nama: string
+  aset: string
+  unit: string
+  deskripsi: string
+  periodeTagihan: string
+  nilaiInvoice: number
+  /** Tanggal jatuh tempo terformat, atau '-' bila data lama tidak punya jatuh tempo */
+  jatuhTempo: string
+  dueDateIso: string | null
+  /** Positif = belum jatuh tempo, 0 = hari ini, negatif = sudah lewat */
+  daysUntilDue: number | null
+  /** Sudah dibayar tetapi nomor invoice belum diisi */
+  isPaid?: boolean
 }
 
 export type DashboardNonRoutineStatusTone =
@@ -2560,6 +2585,19 @@ export const dashboardApi = {
   async getFinancialTable(assetId?: string): Promise<ApiResponse<FinancialTableData[]>> {
     const queryParams = assetId ? `?assetId=${assetId}` : ''
     return apiClient.get<FinancialTableData[]>(`/api/dashboard/financial-table${queryParams}`)
+  },
+  /** `all: true` mengabaikan batas 1 bulan sebelum jatuh tempo. */
+  async getInvoiceNumberReminders(
+    assetId?: string,
+    all?: boolean
+  ): Promise<ApiResponse<InvoiceNumberReminder[]>> {
+    const params = new URLSearchParams()
+    if (assetId) params.append('assetId', assetId)
+    if (all) params.append('all', 'true')
+    const qs = params.toString()
+    return apiClient.get<InvoiceNumberReminder[]>(
+      `/api/dashboard/invoice-number-reminders${qs ? `?${qs}` : ''}`
+    )
   },
 
   async getNonRoutineWork(params?: {

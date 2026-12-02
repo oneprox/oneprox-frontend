@@ -49,6 +49,7 @@ const STATUS_TO_INTEGER: Record<string, number> = {
 import TenantsTable from '@/components/table/tenants-table'
 import TenantDetailDialog from '@/components/dialogs/tenant-detail-dialog'
 import toast from 'react-hot-toast'
+import FinanceRecapDownloadButton from '@/components/finance/finance-recap-download-button'
 
 export default function TenantsPage() {
   const router = useRouter()
@@ -360,6 +361,12 @@ export default function TenantsPage() {
               </p>
             </div>
             <div className="flex items-center gap-2">
+              {isAdminView && (
+                <FinanceRecapDownloadButton
+                  assetId={assetFilter}
+                  assetName={assets.find((a) => a.id === assetFilter)?.name}
+                />
+              )}
               {isAdminView && can_add && (
                 <Button onClick={() => router.push('/tenants/create')}>
                   <Plus className="mr-2 h-4 w-4" />

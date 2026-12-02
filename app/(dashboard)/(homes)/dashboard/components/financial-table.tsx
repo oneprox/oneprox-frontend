@@ -2,13 +2,25 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Download, Loader2 } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import { dashboardApi, tenantsApi, type FinancialTableData, type Tenant } from '@/lib/api'
 import LoadingSkeleton from '@/components/loading-skeleton'
 import { useCurrentUrl, withReturnTo } from '@/lib/return-to'
+import { getAuthRoleName } from '@/lib/auth-utils'
+import toast from 'react-hot-toast'
+import {
+  PAYMENT_STATUS_ORDER,
+  formatRupiah,
+  groupByTenant,
+  normalizePaymentStatus,
+  summarizeByAsset,
+  sumTotals,
+  type FinancialPaymentStatus,
+} from '@/lib/finance-recap'
+import { downloadFinanceRecapExcel } from '@/lib/finance-export'
 
 const TABLE_PAGE_SIZE = 10
 
@@ -26,49 +38,6 @@ function normalizeDashboardList<T>(payload: unknown): T[] {
   return []
 }
 
-type FinancialPaymentStatus = 'overdue' | 'reminder_needed' | 'scheduled' | 'paid'
-
-const PAYMENT_STATUS_ORDER: Record<FinancialPaymentStatus, number> = {
-  overdue: 0,
-  reminder_needed: 1,
-  scheduled: 2,
-  paid: 3,
-}
-
-function isPastDueByDate(row: FinancialTableData): boolean {
-  const startToday = new Date()
-  startToday.setHours(0, 0, 0, 0)
-  const todayMs = startToday.getTime()
-
-  if (row.dueDateIso) {
-    const t = new Date(row.dueDateIso).getTime()
-    if (!Number.isNaN(t)) {
-      const d = new Date(t)
-      const dueDayMs = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-      return dueDayMs < todayMs
-    }
-  }
-
-  const jtMs = parseLooseDateToMs(row.jatuhTempo)
-  if (jtMs != null) {
-    const d = new Date(jtMs)
-    const dueDayMs = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-    return dueDayMs < todayMs
-  }
-
-  return false
-}
-
-function normalizePaymentStatus(row: FinancialTableData): FinancialPaymentStatus {
-  const raw = String(row.status || '').toLowerCase().trim()
-  if (raw === 'overdue' || raw === 'reminder_needed' || raw === 'scheduled' || raw === 'paid') {
-    return raw
-  }
-  if (raw === 'on process') return 'scheduled'
-  if (isPastDueByDate(row)) return 'overdue'
-  return 'scheduled'
-}
-
 function compareFinancialRows(a: FinancialTableData, b: FinancialTableData): number {
   const sa = PAYMENT_STATUS_ORDER[normalizePaymentStatus(a)]
   const sb = PAYMENT_STATUS_ORDER[normalizePaymentStatus(b)]
@@ -83,20 +52,6 @@ function compareFinancialRows(a: FinancialTableData, b: FinancialTableData): num
   return ta - tb
 }
 
-function worstGroupStatus(logs: FinancialTableData[]): FinancialPaymentStatus {
-  let worst: FinancialPaymentStatus = 'paid'
-  let worstOrder = PAYMENT_STATUS_ORDER.paid
-  for (const row of logs) {
-    const st = normalizePaymentStatus(row)
-    const order = PAYMENT_STATUS_ORDER[st]
-    if (order < worstOrder) {
-      worstOrder = order
-      worst = st
-    }
-  }
-  return worst
-}
-
 function PaymentStatusBadge({ status }: { status: FinancialPaymentStatus }) {
   if (status === 'overdue') {
     return (
@@ -109,6 +64,13 @@ function PaymentStatusBadge({ status }: { status: FinancialPaymentStatus }) {
     return (
       <span className="inline-flex max-w-full rounded-full border border-amber-100 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 sm:px-2.5 sm:text-sm">
         Reminder Needed
+      </span>
+    )
+  }
+  if (status === 'paid_partial') {
+    return (
+      <span className="inline-flex max-w-full rounded-full border border-sky-100 bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-800 sm:px-2.5 sm:text-sm">
+        Paid Partial
       </span>
     )
   }
@@ -128,10 +90,15 @@ function PaymentStatusBadge({ status }: { status: FinancialPaymentStatus }) {
 
 /** Keterangan status di sisi bawah card, disamakan polanya dengan card Legal. */
 const PAYMENT_STATUS_LEGEND: { label: string; description: string; dotClassName: string }[] = [
-  { label: 'Paid', description: 'sudah dibayar', dotClassName: 'bg-emerald-500' },
+  { label: 'Paid', description: 'sudah dibayar lunas', dotClassName: 'bg-emerald-500' },
+  { label: 'Paid Partial', description: 'baru dibayar sebagian', dotClassName: 'bg-sky-500' },
   { label: 'Scheduled', description: 'belum jatuh tempo', dotClassName: 'bg-slate-400' },
-  { label: 'Reminder Needed', description: 'H-7 jatuh tempo', dotClassName: 'bg-amber-400' },
-  { label: 'Overdue', description: 'telah jatuh tempo', dotClassName: 'bg-red-500' },
+  {
+    label: 'Reminder Needed',
+    description: 'H-7 jatuh tempo / no. invoice belum diisi',
+    dotClassName: 'bg-amber-400',
+  },
+  { label: 'Overdue', description: 'telah jatuh tempo (sudah ada no. invoice)', dotClassName: 'bg-red-500' },
 ]
 
 function PaymentStatusLegend() {
@@ -149,52 +116,48 @@ function PaymentStatusLegend() {
   )
 }
 
-function formatInvoiceRupiah(value: number): string {
-  const n = Number.isFinite(value) ? Math.round(value) : 0
-  return `Rp ${n.toLocaleString('id-ID')}`
-}
+const formatInvoiceRupiah = formatRupiah
 
-function parseLooseDateToMs(value: string | undefined | null): number | null {
-  if (!value) return null
-  const v = value.trim()
-  if (!v || v === '-') return null
-
-  // Try native Date parse first (handles ISO like 2026-05-27)
-  const native = new Date(v)
-  if (!Number.isNaN(native.getTime())) return native.getTime()
-
-  // Fallback: dd/mm/yyyy or dd-mm-yyyy
-  const m = v.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/)
-  if (!m) return null
-  const dd = Number(m[1])
-  const mm = Number(m[2])
-  const yyyy = Number(m[3])
-  if (!dd || !mm || !yyyy) return null
-  const d = new Date(yyyy, mm - 1, dd)
-  return Number.isNaN(d.getTime()) ? null : d.getTime()
-}
-
-function tenantGroupKey(row: FinancialTableData): string {
-  return row.tenantId || `${row.nama}::${row.aset}::${row.unit}`
-}
-
-function earliestDueMs(logs: FinancialTableData[]): number {
-  let min = Infinity
-  for (const r of logs) {
-    if (!r.dueDateIso) continue
-    const t = new Date(r.dueDateIso).getTime()
-    if (!Number.isNaN(t)) min = Math.min(min, t)
-  }
-  return min === Infinity ? 0 : min
-}
-
-interface TenantFinancialGroup {
-  key: string
-  tenantId: string | undefined
-  nama: string
-  aset: string
-  unit: string
-  logs: FinancialTableData[]
+/** BUG-107: box rekap outstanding piutang per aset (+ total semua aset). */
+function AssetOutstandingBoxes({
+  summaries,
+  totals,
+}: {
+  summaries: ReturnType<typeof summarizeByAsset>
+  totals: ReturnType<typeof sumTotals>
+}) {
+  if (summaries.length === 0) return null
+  return (
+    <div className="space-y-2">
+      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Outstanding per aset</p>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-4">
+          <p className="text-sm font-semibold text-blue-900">
+            {summaries.length > 1 ? 'Total semua aset' : 'Total aset'}
+          </p>
+          <p className="mt-1 text-2xl font-bold tabular-nums text-blue-950">{formatRupiah(totals.receivable)}</p>
+          <p className="mt-1 text-xs text-blue-900/80">
+            Tunggakan <span className="font-semibold text-red-600">{formatRupiah(totals.arrears)}</span>
+          </p>
+        </div>
+        {summaries.map((a) => (
+          <div key={a.aset} className="rounded-lg border border-slate-200 bg-white p-4">
+            <p className="truncate text-sm font-semibold text-slate-800" title={a.aset}>
+              {a.aset}
+            </p>
+            <p className="mt-1 text-xl font-bold tabular-nums text-slate-900">{formatRupiah(a.receivable)}</p>
+            <p className="mt-1 text-xs text-slate-500">
+              Tunggakan{' '}
+              <span className={a.arrears > 0 ? 'font-semibold text-red-600' : 'font-semibold'}>
+                {formatRupiah(a.arrears)}
+              </span>
+              {` · ${a.tenantCount} tenant`}
+            </p>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
 }
 
 export default function FinancialTable({ selectedAssetId = 'all' }: FinancialTableProps) {
@@ -264,40 +227,36 @@ export default function FinancialTable({ selectedAssetId = 'all' }: FinancialTab
   /** Tampilkan semua baris dari API (termasuk sudah dibayar / selesai). */
   const displayRows = useMemo(() => rows, [rows])
 
-  const tenantGroups = useMemo((): TenantFinancialGroup[] => {
-    const map = new Map<string, FinancialTableData[]>()
-    for (const row of displayRows) {
-      const key = tenantGroupKey(row)
-      const list = map.get(key)
-      if (list) list.push(row)
-      else map.set(key, [row])
-    }
-    const groups: TenantFinancialGroup[] = []
-    for (const [key, logs] of map) {
-      const first = logs[0]
-      groups.push({
-        key,
-        tenantId: first.tenantId,
-        nama: first.nama,
-        aset: first.aset,
-        unit: first.unit,
-        logs,
-      })
-    }
-    groups.sort((a, b) => {
-      const sa = PAYMENT_STATUS_ORDER[worstGroupStatus(a.logs)]
-      const sb = PAYMENT_STATUS_ORDER[worstGroupStatus(b.logs)]
-      if (sa !== sb) return sa - sb
+  const tenantGroups = useMemo(
+    () => groupByTenant(displayRows, tenantRentById),
+    [displayRows, tenantRentById]
+  )
 
-      const da = earliestDueMs(a.logs)
-      const db = earliestDueMs(b.logs)
-      if (!da && !db) return a.nama.localeCompare(b.nama, 'id')
-      if (!da) return 1
-      if (!db) return -1
-      return da - db
-    })
-    return groups
-  }, [displayRows])
+  /** BUG-107: rekap outstanding per aset */
+  const assetSummaries = useMemo(() => summarizeByAsset(tenantGroups), [tenantGroups])
+  const grandTotals = useMemo(() => sumTotals(displayRows), [displayRows])
+
+  const [canDownload, setCanDownload] = useState(false)
+  useEffect(() => {
+    const role = (getAuthRoleName() || '').toLowerCase()
+    setCanDownload(role === 'admin' || role === 'super_admin')
+  }, [])
+  const [downloading, setDownloading] = useState(false)
+  const handleDownload = async () => {
+    try {
+      setDownloading(true)
+      const label =
+        selectedAssetId !== 'all'
+          ? (displayRows[0]?.aset || 'aset').toLowerCase().replace(/[^a-z0-9]+/g, '-')
+          : 'semua-aset'
+      await downloadFinanceRecapExcel(displayRows, tenantRentById, label)
+    } catch (err) {
+      console.error('Error downloading finance recap:', err)
+      toast.error('Gagal membuat file Excel')
+    } finally {
+      setDownloading(false)
+    }
+  }
 
   const visibleTenantGroups = useMemo(
     () => tenantGroups.slice(0, visibleCount),
@@ -326,7 +285,7 @@ export default function FinancialTable({ selectedAssetId = 'all' }: FinancialTab
   }
 
   /** Kolom tabel utama = ringkasan per tenant */
-  const parentColCount = 11
+  const parentColCount = 10
 
   if (loading) {
     return <LoadingSkeleton height="h-64" text="Memuat data financial..." />
@@ -334,19 +293,35 @@ export default function FinancialTable({ selectedAssetId = 'all' }: FinancialTab
 
   return (
     <Card className="border border-gray-200 shadow-sm">
-      <CardHeader className="space-y-1 pb-4">
-        <CardTitle className="text-xl font-bold tracking-tight text-slate-900">Financial</CardTitle>
-        <CardDescription className="text-base text-slate-500">
-          Ringkasan invoice per tenant, termasuk yang sudah dibayar maupun belum dibayar.
-        </CardDescription>
+      <CardHeader className="flex flex-col gap-3 pb-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="space-y-1">
+          <CardTitle className="text-xl font-bold tracking-tight text-slate-900">Financial</CardTitle>
+          <CardDescription className="text-base text-slate-500">
+            Ringkasan invoice per tenant, termasuk yang sudah dibayar maupun belum dibayar.
+          </CardDescription>
+        </div>
+        {canDownload && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="shrink-0 gap-2"
+            disabled={downloading || displayRows.length === 0}
+            onClick={handleDownload}
+          >
+            {downloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+            Download Excel
+          </Button>
+        )}
       </CardHeader>
       <CardContent className="space-y-6">
+        <AssetOutstandingBoxes summaries={assetSummaries} totals={grandTotals} />
         <div
           ref={scrollRef}
           className="h-[380px] overflow-auto overscroll-contain rounded-lg border border-slate-100"
           onScroll={handleScroll}
         >
-          <Table className="w-full min-w-[1280px] table-auto">
+          <Table className="w-full min-w-[880px] table-auto">
             <TableHeader className="sticky top-0 z-10 bg-white">
               <TableRow className="border-b border-slate-100 hover:bg-transparent">
                 <TableHead className="w-10 shrink-0 px-2" />
@@ -359,23 +334,26 @@ export default function FinancialTable({ selectedAssetId = 'all' }: FinancialTab
                 <TableHead className="w-[9.5rem] min-w-[9.5rem] shrink-0 whitespace-nowrap text-xs font-semibold uppercase tracking-wider text-slate-500">
                   Status
                 </TableHead>
-                <TableHead className="min-w-[11rem] whitespace-normal text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Aset
+                <TableHead className="min-w-[10rem] whitespace-normal text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  Aset / Unit
                 </TableHead>
-                <TableHead className="min-w-[8rem] max-w-[200px] whitespace-normal text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Unit
+                <TableHead className="whitespace-normal text-right text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  Nilai kontrak
                 </TableHead>
-                <TableHead className="w-24 whitespace-nowrap text-right text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Jumlah tagihan
-                </TableHead>
-                <TableHead className="w-44 whitespace-nowrap text-right text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Total nilai
-                </TableHead>
-                <TableHead className="w-44 whitespace-nowrap text-right text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <TableHead
+                  className="whitespace-normal text-right text-xs font-semibold uppercase tracking-wider text-slate-500"
+                  title="Sisa invoice (sudah ada nomor invoice) yang telah lewat jatuh tempo"
+                >
                   Nilai tunggakan
                 </TableHead>
-                <TableHead className="w-28 whitespace-nowrap text-right text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Aging (maks.)
+                <TableHead className="whitespace-normal text-right text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  Sudah dibayar
+                </TableHead>
+                <TableHead
+                  className="whitespace-normal text-right text-xs font-semibold uppercase tracking-wider text-slate-500"
+                  title="Sisa semua invoice (sudah ada nomor invoice) yang belum lunas, sudah maupun belum jatuh tempo"
+                >
+                  Outstanding piutang
                 </TableHead>
                 <TableHead className="w-[132px] whitespace-nowrap text-xs font-semibold uppercase tracking-wider text-slate-500">
                   Action
@@ -393,16 +371,7 @@ export default function FinancialTable({ selectedAssetId = 'all' }: FinancialTab
                 visibleTenantGroups.map((group, groupIndex) => {
                   const isOpen = expandedKeys.has(group.key)
                   const sortedByPriority = [...group.logs].sort(compareFinancialRows)
-                  const groupStatus = worstGroupStatus(group.logs)
-                  const totalNilai =
-                    group.tenantId != null
-                      ? (tenantRentById.get(group.tenantId) ?? 0)
-                      : 0
-                  const nilaiTunggakan = group.logs.reduce(
-                    (total, r) => total + (r.outstandingAmount ?? 0),
-                    0
-                  )
-                  const maxAging = Math.max(0, ...group.logs.map((r) => r.aging || 0))
+                  const groupStatus = group.status
 
                   return (
                     <Fragment key={`fin-g-${group.key}`}>
@@ -433,27 +402,25 @@ export default function FinancialTable({ selectedAssetId = 'all' }: FinancialTab
                         <TableCell className="w-[9.5rem] min-w-[9.5rem] shrink-0 align-middle">
                           <PaymentStatusBadge status={groupStatus} />
                         </TableCell>
-                        <TableCell className="min-w-[11rem] break-words align-middle border-l border-slate-200/80 pl-3 text-base whitespace-normal text-slate-700">
-                          {group.aset}
+                        <TableCell className="min-w-0 break-words align-middle border-l border-slate-200/80 pl-3 text-sm whitespace-normal text-slate-700">
+                          <span className="block font-medium text-slate-800">{group.aset}</span>
+                          <span className="block text-slate-500">{group.unit}</span>
                         </TableCell>
-                        <TableCell className="min-w-0 break-words align-middle text-base whitespace-normal text-slate-700">
-                          {group.unit}
+                        <TableCell className="whitespace-nowrap text-right text-sm font-bold tabular-nums text-slate-900">
+                          {formatInvoiceRupiah(group.contractValue)}
                         </TableCell>
-                        <TableCell className="whitespace-nowrap text-right text-base font-medium tabular-nums text-slate-700">
-                          {group.logs.length}
+                        <TableCell
+                          className={`whitespace-nowrap text-right text-sm font-bold tabular-nums ${
+                            group.arrears > 0 ? 'text-red-600' : 'text-slate-900'
+                          }`}
+                        >
+                          {formatInvoiceRupiah(group.arrears)}
                         </TableCell>
-                        <TableCell className="whitespace-nowrap text-right text-base font-bold tabular-nums text-slate-900">
-                          {formatInvoiceRupiah(totalNilai)}
+                        <TableCell className="whitespace-nowrap text-right text-sm font-bold tabular-nums text-emerald-700">
+                          {formatInvoiceRupiah(group.paid)}
                         </TableCell>
-                        <TableCell className="whitespace-nowrap text-right text-base font-bold tabular-nums text-slate-900">
-                          {formatInvoiceRupiah(nilaiTunggakan)}
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap text-right text-base font-bold tabular-nums">
-                          {maxAging > 0 ? (
-                            <span className="text-red-600">{maxAging} Hari</span>
-                          ) : (
-                            <span className="text-slate-500">—</span>
-                          )}
+                        <TableCell className="whitespace-nowrap text-right text-sm font-bold tabular-nums text-slate-900">
+                          {formatInvoiceRupiah(group.receivable)}
                         </TableCell>
                         <TableCell className="min-w-0 align-middle">
                           {group.tenantId ? (
@@ -480,7 +447,7 @@ export default function FinancialTable({ selectedAssetId = 'all' }: FinancialTab
                                 Detail penagihan
                               </p>
                               <div className="overflow-x-auto rounded-lg border border-emerald-200/60 bg-white/95 shadow-sm ring-1 ring-emerald-100/80 dark:border-emerald-800/40 dark:bg-slate-950/40 dark:ring-emerald-900/30">
-                                <Table className="min-w-[1040px] w-max">
+                                <Table className="w-full min-w-[880px]">
                                   <TableHeader>
                                     <TableRow className="border-b border-emerald-100/80 bg-emerald-50/70 hover:bg-emerald-50/70 dark:border-emerald-900/40 dark:bg-emerald-950/30">
                                       <TableHead className="w-10 whitespace-nowrap text-xs font-semibold uppercase tracking-wider text-emerald-900/70 dark:text-emerald-200/80">
@@ -509,6 +476,12 @@ export default function FinancialTable({ selectedAssetId = 'all' }: FinancialTab
                                       </TableHead>
                                       <TableHead className="w-32 whitespace-nowrap text-right text-xs font-semibold uppercase tracking-wider text-emerald-900/70 dark:text-emerald-200/80">
                                         Nilai invoice
+                                      </TableHead>
+                                      <TableHead className="w-32 whitespace-nowrap text-right text-xs font-semibold uppercase tracking-wider text-emerald-900/70 dark:text-emerald-200/80">
+                                        Dibayar
+                                      </TableHead>
+                                      <TableHead className="w-32 whitespace-nowrap text-right text-xs font-semibold uppercase tracking-wider text-emerald-900/70 dark:text-emerald-200/80">
+                                        Sisa
                                       </TableHead>
                                       <TableHead className="w-24 whitespace-nowrap text-xs font-semibold uppercase tracking-wider text-emerald-900/70 dark:text-emerald-200/80">
                                         Aging
@@ -555,8 +528,14 @@ export default function FinancialTable({ selectedAssetId = 'all' }: FinancialTab
                                           <TableCell className="min-w-0 break-words align-middle text-base whitespace-normal text-slate-600">
                                             {catatanTampil}
                                           </TableCell>
-                                          <TableCell className="whitespace-nowrap text-right text-base font-bold tabular-nums text-slate-900">
+                                          <TableCell className="whitespace-nowrap text-right text-sm font-bold tabular-nums text-slate-900">
                                             {formatInvoiceRupiah(row.nilaiInvoice)}
+                                          </TableCell>
+                                          <TableCell className="whitespace-nowrap text-right text-base tabular-nums text-emerald-700">
+                                            {row.paidAmount ? formatInvoiceRupiah(row.paidAmount) : '—'}
+                                          </TableCell>
+                                          <TableCell className="whitespace-nowrap text-right text-base tabular-nums text-slate-900">
+                                            {row.receivableAmount ? formatInvoiceRupiah(row.receivableAmount) : '—'}
                                           </TableCell>
                                           <TableCell className="text-base font-bold tabular-nums">
                                             {row.aging > 0 ? (
