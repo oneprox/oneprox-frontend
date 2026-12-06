@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { ChevronRight, Download, Loader2 } from 'lucide-react'
+import { ArrowUpDown, ChevronRight, Download, Loader2 } from 'lucide-react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
@@ -38,18 +38,36 @@ function normalizeDashboardList<T>(payload: unknown): T[] {
   return []
 }
 
-function compareFinancialRows(a: FinancialTableData, b: FinancialTableData): number {
+/** Arah urutan detail penagihan: jatuh tempo terbaru dulu, atau terlama dulu. */
+type DueDateSort = 'newest' | 'oldest'
+
+function dueDateTime(row: FinancialTableData): number | null {
+  if (!row.dueDateIso) return null
+  const t = new Date(row.dueDateIso).getTime()
+  return Number.isNaN(t) ? null : t
+}
+
+/**
+ * Urutkan detail penagihan berdasarkan jatuh tempo. Tagihan tanpa tanggal jatuh
+ * tempo selalu di bawah, baik saat terbaru dulu maupun terlama dulu. Jatuh tempo
+ * sama dipisah oleh status (overdue dulu) supaya urutannya stabil.
+ */
+function compareByDueDate(
+  a: FinancialTableData,
+  b: FinancialTableData,
+  direction: DueDateSort
+): number {
+  const ta = dueDateTime(a)
+  const tb = dueDateTime(b)
+  if (ta === null || tb === null) {
+    if (ta === tb) return 0
+    return ta === null ? 1 : -1
+  }
+  if (ta !== tb) return direction === 'newest' ? tb - ta : ta - tb
+
   const sa = PAYMENT_STATUS_ORDER[normalizePaymentStatus(a)]
   const sb = PAYMENT_STATUS_ORDER[normalizePaymentStatus(b)]
-  if (sa !== sb) return sa - sb
-
-  if (normalizePaymentStatus(a) === 'overdue' && normalizePaymentStatus(b) === 'overdue') {
-    return (b.aging || 0) - (a.aging || 0)
-  }
-
-  const ta = a.dueDateIso ? new Date(a.dueDateIso).getTime() : Infinity
-  const tb = b.dueDateIso ? new Date(b.dueDateIso).getTime() : Infinity
-  return ta - tb
+  return sa - sb
 }
 
 function PaymentStatusBadge({ status }: { status: FinancialPaymentStatus }) {
@@ -165,6 +183,8 @@ export default function FinancialTable({ selectedAssetId = 'all' }: FinancialTab
   const [loading, setLoading] = useState(true)
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set())
   const [visibleCount, setVisibleCount] = useState(TABLE_PAGE_SIZE)
+  /** Detail penagihan diurutkan dari jatuh tempo terbaru; bisa dibalik ke terlama. */
+  const [dueDateSort, setDueDateSort] = useState<DueDateSort>('newest')
   const scrollRef = useRef<HTMLDivElement>(null)
   const scrollTsRef = useRef(0)
 
@@ -369,7 +389,9 @@ export default function FinancialTable({ selectedAssetId = 'all' }: FinancialTab
               ) : (
                 visibleTenantGroups.map((group, groupIndex) => {
                   const isOpen = expandedKeys.has(group.key)
-                  const sortedByPriority = [...group.logs].sort(compareFinancialRows)
+                  const sortedByDueDate = [...group.logs].sort((x, y) =>
+                    compareByDueDate(x, y, dueDateSort)
+                  )
                   const groupStatus = group.status
 
                   return (
@@ -464,8 +486,25 @@ export default function FinancialTable({ selectedAssetId = 'all' }: FinancialTab
                                       <TableHead className="min-w-[6rem] whitespace-nowrap text-xs font-semibold uppercase tracking-wider text-emerald-900/70 dark:text-emerald-200/80">
                                         No. SPK
                                       </TableHead>
-                                      <TableHead className="min-w-[8rem] whitespace-nowrap text-xs font-semibold uppercase tracking-wider text-emerald-900/70 dark:text-emerald-200/80">
-                                        Jatuh tempo
+                                      <TableHead className="min-w-[8rem] whitespace-nowrap p-0 text-xs font-semibold uppercase tracking-wider text-emerald-900/70 dark:text-emerald-200/80">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setDueDateSort((prev) => (prev === 'newest' ? 'oldest' : 'newest'))
+                                          }
+                                          title={
+                                            dueDateSort === 'newest'
+                                              ? 'Urut jatuh tempo terbaru dulu — klik untuk terlama dulu'
+                                              : 'Urut jatuh tempo terlama dulu — klik untuk terbaru dulu'
+                                          }
+                                          className="flex w-full items-center gap-1 px-2 py-2 text-left text-xs font-semibold uppercase tracking-wider text-emerald-900/70 transition-colors hover:text-emerald-900 dark:text-emerald-200/80 dark:hover:text-emerald-100"
+                                        >
+                                          Jatuh tempo
+                                          <ArrowUpDown className="h-3 w-3 shrink-0" aria-hidden />
+                                          <span className="text-[0.625rem] font-medium normal-case tracking-normal text-emerald-700/80 dark:text-emerald-300/80">
+                                            {dueDateSort === 'newest' ? 'Terbaru' : 'Terlama'}
+                                          </span>
+                                        </button>
                                       </TableHead>
                                       <TableHead className="w-28 whitespace-nowrap text-xs font-semibold uppercase tracking-wider text-emerald-900/70 dark:text-emerald-200/80">
                                         Status tagihan
@@ -488,7 +527,7 @@ export default function FinancialTable({ selectedAssetId = 'all' }: FinancialTab
                                     </TableRow>
                                   </TableHeader>
                                   <TableBody>
-                                    {sortedByPriority.map((row, logIdx) => {
+                                    {sortedByDueDate.map((row, logIdx) => {
                                       const displayStatus = normalizePaymentStatus(row)
                                       const catatanTampil =
                                         row.catatan && row.catatan.trim() !== '' && row.catatan !== '-'
