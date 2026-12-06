@@ -118,6 +118,13 @@ function PaymentStatusLegend() {
 
 const formatInvoiceRupiah = formatRupiah
 
+/** Nilai kontrak termasuk PPN; data lama tanpa total_price dihitung dari rent_price + ppn. */
+function contractValueOf(tenant: Pick<Tenant, 'rent_price' | 'ppn' | 'total_price'>): number {
+  const total = Number(tenant.total_price) || 0
+  if (total > 0) return total
+  return (Number(tenant.rent_price) || 0) + (Number(tenant.ppn) || 0)
+}
+
 /** BUG-107: box rekap outstanding piutang per aset (+ total semua aset). */
 function AssetOutstandingBoxes({
   summaries,
@@ -136,9 +143,6 @@ function AssetOutstandingBoxes({
             {summaries.length > 1 ? 'Total semua aset' : 'Total aset'}
           </p>
           <p className="mt-1 text-2xl font-bold tabular-nums text-blue-950">{formatRupiah(totals.receivable)}</p>
-          <p className="mt-1 text-xs text-blue-900/80">
-            Tunggakan <span className="font-semibold text-red-600">{formatRupiah(totals.arrears)}</span>
-          </p>
         </div>
         {summaries.map((a) => (
           <div key={a.aset} className="rounded-lg border border-slate-200 bg-white p-4">
@@ -146,13 +150,7 @@ function AssetOutstandingBoxes({
               {a.aset}
             </p>
             <p className="mt-1 text-xl font-bold tabular-nums text-slate-900">{formatRupiah(a.receivable)}</p>
-            <p className="mt-1 text-xs text-slate-500">
-              Tunggakan{' '}
-              <span className={a.arrears > 0 ? 'font-semibold text-red-600' : 'font-semibold'}>
-                {formatRupiah(a.arrears)}
-              </span>
-              {` · ${a.tenantCount} tenant`}
-            </p>
+            <p className="mt-1 text-xs text-slate-500">{`${a.tenantCount} tenant`}</p>
           </div>
         ))}
       </div>
@@ -197,7 +195,8 @@ export default function FinancialTable({ selectedAssetId = 'all' }: FinancialTab
           const rentMap = new Map<string, number>()
           for (const tenant of tenants) {
             if (tenant.id) {
-              rentMap.set(tenant.id, Number(tenant.rent_price) || 0)
+              // Nilai kontrak termasuk PPN (total_price = rent_price + ppn)
+              rentMap.set(tenant.id, contractValueOf(tenant))
             }
           }
           setTenantRentById(rentMap)
@@ -318,7 +317,7 @@ export default function FinancialTable({ selectedAssetId = 'all' }: FinancialTab
         <AssetOutstandingBoxes summaries={assetSummaries} totals={grandTotals} />
         <div
           ref={scrollRef}
-          className="h-[380px] overflow-auto overscroll-contain rounded-lg border border-slate-100"
+          className="h-[380px] overflow-auto overscroll-contain rounded-lg border border-slate-100 [&_[data-slot=table-container]]:overflow-visible"
           onScroll={handleScroll}
         >
           <Table className="w-full min-w-[880px] table-auto">
@@ -446,7 +445,7 @@ export default function FinancialTable({ selectedAssetId = 'all' }: FinancialTab
                                 <span className="h-3 w-1 shrink-0 rounded-full bg-emerald-500" aria-hidden />
                                 Detail penagihan
                               </p>
-                              <div className="overflow-x-auto rounded-lg border border-emerald-200/60 bg-white/95 shadow-sm ring-1 ring-emerald-100/80 dark:border-emerald-800/40 dark:bg-slate-950/40 dark:ring-emerald-900/30">
+                              <div className="rounded-lg border border-emerald-200/60 bg-white/95 shadow-sm ring-1 ring-emerald-100/80 dark:border-emerald-800/40 dark:bg-slate-950/40 dark:ring-emerald-900/30">
                                 <Table className="w-full min-w-[880px]">
                                   <TableHeader>
                                     <TableRow className="border-b border-emerald-100/80 bg-emerald-50/70 hover:bg-emerald-50/70 dark:border-emerald-900/40 dark:bg-emerald-950/30">

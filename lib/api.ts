@@ -2496,6 +2496,8 @@ export interface FinancialTableData {
   receivableAmount?: number
   /** Sudah dibayar sebagian (BUG-105) */
   partiallyPaid?: boolean
+  /** Tagihan sudah lunas (dipakai agar "Sudah dibayar" per tenant hanya menghitung tagihan berjalan) */
+  fullyPaid?: boolean
   tanggalInvoice: string
   /** overdue | reminder_needed | paid_partial | scheduled | paid */
   status: string

@@ -201,7 +201,7 @@ export default function InvoiceNumberReminder({ selectedAssetId = 'all' }: Invoi
               : 'Semua tagihan yang mendekati jatuh tempo sudah memiliki nomor invoice.'}
           </p>
         ) : (
-          <div className="max-h-[380px] overflow-auto overscroll-contain rounded-lg border border-slate-100">
+          <div className="max-h-[380px] overflow-auto overscroll-contain rounded-lg border border-slate-100 [&_[data-slot=table-container]]:overflow-visible">
             <Table className="w-full min-w-[720px] table-auto">
               <TableHeader className="sticky top-0 z-10 bg-white">
                 <TableRow className="border-b border-slate-100 hover:bg-transparent">

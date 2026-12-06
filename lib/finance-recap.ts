@@ -64,16 +64,26 @@ export interface FinanceTotals {
   maxAging: number
 }
 
+/**
+ * "Sudah dibayar" hanya menghitung pembayaran atas tagihan yang masih berjalan
+ * (belum lunas), bukan akumulasi semua pembayaran yang sudah tuntas.
+ */
 export function sumTotals(rows: FinancialTableData[]): FinanceTotals {
   return rows.reduce<FinanceTotals>(
     (t, r) => ({
       arrears: t.arrears + (r.outstandingAmount ?? 0),
-      paid: t.paid + (r.paidAmount ?? 0),
+      paid: t.paid + (isSettled(r) ? 0 : (r.paidAmount ?? 0)),
       receivable: t.receivable + (r.receivableAmount ?? 0),
       maxAging: Math.max(t.maxAging, r.aging || 0),
     }),
     { arrears: 0, paid: 0, receivable: 0, maxAging: 0 }
   )
+}
+
+/** Tagihan sudah tuntas: lunas penuh, tidak menyisakan piutang. */
+export function isSettled(row: FinancialTableData): boolean {
+  if (row.fullyPaid !== undefined) return row.fullyPaid
+  return normalizePaymentStatus(row) === 'paid'
 }
 
 export interface TenantFinancialGroup extends FinanceTotals {

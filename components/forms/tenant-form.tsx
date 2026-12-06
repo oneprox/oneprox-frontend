@@ -58,7 +58,11 @@ import { Loader2, Plus, X, File, Search, UserPlus, Users, Eye, EyeOff, Calendar,
 import DepositForm from '@/components/forms/deposit-form'
 import toast from 'react-hot-toast'
 import { ColumnToggleBar, columnToggleWrapperClass } from '@/components/table/column-toggle-bar'
-import { PaymentLogStatusBadge, paymentAgingDays } from '@/components/finance/payment-log-status-badge'
+import {
+  PaymentLogStatusBadge,
+  paymentAgingDays,
+  paymentRemaining,
+} from '@/components/finance/payment-log-status-badge'
 import { compressImageFile } from '@/lib/compressImage'
 import {
   isFileWithinUploadLimit,
@@ -2969,6 +2973,9 @@ export default function TenantForm({ tenant, onSubmit, loading = false, readOnly
                     <SortablePaymentHead label="Total Tagihan" field="billing_amount" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[8%]" />
                     <SortablePaymentHead label="Tanggal Bayar" field="payment_date" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[8%]" />
                     <SortablePaymentHead label="Jumlah Bayar" field="paid_amount" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[8%]" />
+                    <TableHead className="w-[8%] whitespace-nowrap" title="Sisa tagihan yang belum dibayar">
+                      Sisa Tagihan
+                    </TableHead>
                     <TableHead className="w-[7%] col-extra">Metode</TableHead>
                     <TableHead className="w-[14%] min-w-[120px] col-extra">Catatan</TableHead>
                     <SortablePaymentHead label="Outstanding" field="outstanding" orderBy={paymentOrderBy} order={paymentOrder} onSort={handlePaymentSort} className="w-[8%] col-extra" />
@@ -2980,7 +2987,7 @@ export default function TenantForm({ tenant, onSubmit, loading = false, readOnly
                 <TableBody>
                   {paymentLogs.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={22} className="text-center py-8 text-muted-foreground">
+                      <TableCell colSpan={23} className="text-center py-8 text-muted-foreground">
                         Tidak ada data payment
                       </TableCell>
                     </TableRow>
@@ -3081,6 +3088,18 @@ export default function TenantForm({ tenant, onSubmit, loading = false, readOnly
                           {payment.paid_amount 
                             ? `Rp ${payment.paid_amount.toLocaleString('id-ID')}`
                             : '-'}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          {(() => {
+                            const sisa = paymentRemaining(payment)
+                            return sisa > 0 ? (
+                              <span className="font-semibold text-red-600">
+                                {`Rp ${sisa.toLocaleString('id-ID')}`}
+                              </span>
+                            ) : (
+                              '-'
+                            )
+                          })()}
                         </TableCell>
                         <TableCell className="col-extra">
                           {payment.payment_method === 'cash' ? 'Cash' :

@@ -138,7 +138,7 @@ export async function downloadFinanceRecapExcel(
   URL.revokeObjectURL(url)
 }
 
-/** Data mentah rekap: baris tagihan + nilai kontrak per tenant (rent_price). */
+/** Data mentah rekap: baris tagihan + nilai kontrak per tenant (termasuk PPN). */
 export async function loadFinanceRecapData(assetId?: string): Promise<{
   rows: FinancialTableData[]
   contractByTenantId: Map<string, number>
@@ -159,8 +159,15 @@ export async function loadFinanceRecapData(assetId?: string): Promise<{
   const rows = financialRes.success ? unwrap<FinancialTableData>(financialRes.data) : []
   const contractByTenantId = new Map<string, number>()
   if (tenantRes.success) {
-    for (const t of unwrap<{ id?: string; rent_price?: number }>(tenantRes.data)) {
-      if (t.id) contractByTenantId.set(t.id, Number(t.rent_price) || 0)
+    for (const t of unwrap<{ id?: string; rent_price?: number; ppn?: number; total_price?: number }>(
+      tenantRes.data
+    )) {
+      if (!t.id) continue
+      const total = Number(t.total_price) || 0
+      contractByTenantId.set(
+        t.id,
+        total > 0 ? total : (Number(t.rent_price) || 0) + (Number(t.ppn) || 0)
+      )
     }
   }
   return { rows, contractByTenantId }
