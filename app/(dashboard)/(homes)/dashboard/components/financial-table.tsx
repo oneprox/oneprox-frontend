@@ -361,7 +361,7 @@ export default function FinancialTable({ selectedAssetId = 'all' }: FinancialTab
                 </TableHead>
                 <TableHead
                   className="whitespace-normal text-right text-xs font-semibold uppercase tracking-wider text-slate-500"
-                  title="Sisa invoice (sudah ada nomor invoice) yang telah lewat jatuh tempo"
+                  title="Nilai tagihan ber-nomor invoice yang sudah lewat jatuh tempo dan belum lunas, sebelum dikurangi pembayaran"
                 >
                   Nilai tunggakan
                 </TableHead>

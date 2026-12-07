@@ -39,6 +39,7 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableFooter,
   TableHead,
   TableHeader,
   TableRow,
@@ -172,6 +173,14 @@ function collectActiveActivationUnitIssues(
 }
 
 const PAYMENT_PAGE_SIZE = 10
+
+/** Batas aman saat mengambil seluruh tagihan tenant untuk baris total. */
+const PAYMENT_TOTALS_LIMIT = 1000
+
+/** Angka rupiah untuk baris total; nol ditulis "-" supaya selaras dengan sel di atasnya. */
+function rupiahOrDash(value: number): string {
+  return value > 0 ? `Rp ${value.toLocaleString('id-ID')}` : '-'
+}
 
 type PaymentSortField =
   | 'invoice_number'
@@ -804,6 +813,58 @@ export default function TenantForm({ tenant, onSubmit, loading = false, readOnly
   }
 
   const totalPaymentPages = Math.max(1, Math.ceil(paymentTotal / PAYMENT_PAGE_SIZE))
+
+  /**
+   * Baris total di bawah tabel penagihan dihitung dari SELURUH tagihan tenant,
+   * bukan hanya halaman yang sedang tampil. Umumnya tagihan tenant muat dalam
+   * satu halaman, jadi datanya dipakai langsung; kalau lebih dari satu halaman
+   * seluruh tagihan diambil sekali untuk keperluan total.
+   */
+  const [allPaymentLogs, setAllPaymentLogs] = useState<TenantPaymentLog[] | null>(null)
+
+  useEffect(() => {
+    const tenantId = tenant?.id
+    if (!tenantId || paymentTotal <= PAYMENT_PAGE_SIZE) {
+      setAllPaymentLogs(null)
+      return
+    }
+    let cancelled = false
+    const loadAllForTotals = async () => {
+      try {
+        const response = await tenantsApi.getTenantPaymentLogs(tenantId, {
+          limit: PAYMENT_TOTALS_LIMIT,
+          offset: 0,
+        })
+        if (cancelled || !response.success) return
+        const { logs } = parsePaymentLogsResponse(response)
+        setAllPaymentLogs(logs)
+      } catch (error) {
+        // Total bukan data utama: kalau gagal, baris total jatuh ke halaman aktif.
+        console.error('Load payment totals error:', error)
+      }
+    }
+    loadAllForTotals()
+    return () => {
+      cancelled = true
+    }
+  }, [tenant?.id, paymentTotal, paymentLogs])
+
+  const paymentTotalsSource = allPaymentLogs ?? paymentLogs
+
+  const paymentTotals = useMemo(() => {
+    const sum = (pick: (log: TenantPaymentLog) => number | null | undefined) =>
+      paymentTotalsSource.reduce((acc, log) => acc + (Number(pick(log)) || 0), 0)
+    return {
+      count: paymentTotalsSource.length,
+      pph: sum((log) => log.pph),
+      amount: sum((log) => log.amount),
+      ppn: sum((log) => log.ppn),
+      billingAmount: sum((log) => log.billing_amount),
+      paidAmount: sum((log) => log.paid_amount),
+      remaining: sum((log) => paymentRemaining(log)),
+      outstanding: sum((log) => log.outstanding),
+    }
+  }, [paymentTotalsSource])
 
   const depositLogsTenantIdRef = useRef<string | null>(null)
   const isDeletingDepositRef = useRef(false)
@@ -3126,7 +3187,7 @@ export default function TenantForm({ tenant, onSubmit, loading = false, readOnly
                           {formatBillingRatePercent(payment.rate)}
                         </TableCell>
                         <TableCell className="col-extra">
-                          {payment.last_charge_date 
+                          {payment.last_charge_date
                             ? new Date(payment.last_charge_date).toLocaleDateString('id-ID')
                             : '-'}
                         </TableCell>
@@ -3134,6 +3195,66 @@ export default function TenantForm({ tenant, onSubmit, loading = false, readOnly
                     ))
                   )}
                 </TableBody>
+                {paymentLogs.length > 0 && (
+                  <TableFooter className="bg-muted">
+                    <TableRow className="hover:bg-muted">
+                      <TableCell className="z-20 w-12 min-w-12 max-w-12 shrink-0 bg-muted md:sticky md:left-0 md:border-r" />
+                      <TableCell className="z-20 w-[140px] min-w-[140px] max-w-[140px] shrink-0 bg-muted text-center font-semibold md:sticky md:left-12 md:border-r">
+                        Total
+                      </TableCell>
+                      <TableCell className="z-20 w-32 min-w-[8rem] max-w-[8rem] shrink-0 bg-muted text-xs font-normal text-muted-foreground md:sticky md:left-[188px] md:border-r">
+                        {paymentTotals.count} penagihan
+                      </TableCell>
+                      {/* Status */}
+                      <TableCell />
+                      {/* Periode Tagihan */}
+                      <TableCell />
+                      {/* Jatuh Tempo */}
+                      <TableCell />
+                      {/* Aging */}
+                      <TableCell />
+                      {/* Jenis Tagihan */}
+                      <TableCell className="col-extra" />
+                      {/* SPK */}
+                      <TableCell className="col-extra" />
+                      {/* Tgl. Invoice */}
+                      <TableCell className="col-extra" />
+                      <TableCell className="col-extra whitespace-nowrap tabular-nums">
+                        {rupiahOrDash(paymentTotals.pph)}
+                      </TableCell>
+                      <TableCell className="col-extra whitespace-nowrap tabular-nums">
+                        {rupiahOrDash(paymentTotals.amount)}
+                      </TableCell>
+                      <TableCell className="col-extra whitespace-nowrap tabular-nums">
+                        {rupiahOrDash(paymentTotals.ppn)}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap font-bold tabular-nums">
+                        {rupiahOrDash(paymentTotals.billingAmount)}
+                      </TableCell>
+                      {/* Tanggal Bayar */}
+                      <TableCell />
+                      <TableCell className="whitespace-nowrap font-bold tabular-nums text-emerald-700">
+                        {rupiahOrDash(paymentTotals.paidAmount)}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap font-bold tabular-nums text-red-600">
+                        {rupiahOrDash(paymentTotals.remaining)}
+                      </TableCell>
+                      {/* Metode */}
+                      <TableCell className="col-extra" />
+                      {/* Catatan */}
+                      <TableCell className="col-extra" />
+                      <TableCell className="col-extra whitespace-nowrap tabular-nums">
+                        {rupiahOrDash(paymentTotals.outstanding)}
+                      </TableCell>
+                      {/* Overdue (hari) */}
+                      <TableCell className="col-extra" />
+                      {/* Rate */}
+                      <TableCell className="col-extra" />
+                      {/* Last Charge */}
+                      <TableCell className="col-extra" />
+                    </TableRow>
+                  </TableFooter>
+                )}
               </Table>
               {(paymentTotal > PAYMENT_PAGE_SIZE || paymentPage > 1 || paymentLogs.length > 0) && (
                 <div className="flex flex-col gap-3 border-t px-3 py-3 sm:flex-row sm:items-center sm:justify-between">

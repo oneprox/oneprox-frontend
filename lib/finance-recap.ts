@@ -55,7 +55,10 @@ export function worstStatus(rows: FinancialTableData[]): FinancialPaymentStatus 
 }
 
 export interface FinanceTotals {
-  /** Tunggakan: sisa invoice ber-nomor yang sudah lewat jatuh tempo */
+  /**
+   * Tunggakan: nilai tagihan ber-nomor invoice yang sudah lewat jatuh tempo dan
+   * belum lunas, BELUM dipotong pembayaran (tunggakan - paid = sisa yang telat).
+   */
   arrears: number
   /** Nilai invoice yang sudah dibayar */
   paid: number
